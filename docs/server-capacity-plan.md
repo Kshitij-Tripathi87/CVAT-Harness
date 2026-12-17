@@ -126,3 +126,19 @@ During the eight-hour run, measure p50 and p95 interface latency, preview time, 
 | **6. Package offline deployment** | Pinned images and models, LAN TLS, access controls, monitoring, backup, and restore procedure | Operators complete a restore rehearsal and approve the measured capacity |
 
 **The main unresolved inputs are the real model and representative labeled jobs, and the usable storage and network layout.** The Sentinel source is resolved as of this checkout (see the verification record above).
+
+## Desktop client and voice control
+
+Annotators may install a thin **CVAT Harness desktop client** while every agent and model runs on the central server. Forty installed clients do not mean forty model copies: they share the server's model workers and need no desktop GPU. The first client release can wrap the supported CVAT interface and add a Harness task panel.
+
+**Voice path (design, not yet deployed):**
+
+1. A small wake-word detector runs locally on each desktop's CPU while voice is enabled. Idle desktops consume no GPU capacity.
+2. On a match the client visibly enters **listening** mode and streams the command audio over the LAN to server speech recognition on reserved CPU workers.
+3. The server resolves live task context (task, selected frame range, labels, selected object, annotation revision) and compiles a constrained command (grammar first, VLM only for ambiguous input, always schema-validated).
+4. The client shows an **action card** with the resolved scope before anything runs. A CVAT write still passes human approval and the guarded commit path.
+5. States are explicit: **ready -> listening -> understanding -> working -> review/result**. The wake word interrupts speech and starts a new request; a stop control ends recording immediately. Push-to-talk and typing remain for noisy rooms.
+
+Capacity tests must include 1, 5 and 10 simultaneous voice commands during video jobs, plus missed/accidental activations, shared-room speech, microphone permissions and sleep/resume. Measured stages: speech to transcript, transcript to action card, action to first preview.
+
+> **Verification note.** The plan revisions for voice (`886514b`, `9617d29`) were made in a different workspace checkout and are not in this repository. This section is the consolidated record in this checkout. The voice command state machine lives in `sentinel/ui/voice_command.py` with tests.
