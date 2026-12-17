@@ -64,6 +64,12 @@ jobs:
             --username "$CVAT_TEST_USER" --email harness-ci@example.invalid
           python -m spikes.live_sample --new-disposable-project --frames 12
           python -m spikes.live_sample --new-disposable-project --frames 300
+      - if: failure()
+        name: Report failed service state without dumping configuration
+        run: |
+          docker compose logs --no-color --tail=120 cvat-server cvat-worker local | \
+            grep -E '(^[^|]+[|] (Error:|.*(FATAL|exited:|spawned:|entered RUNNING|connect.*failed|was not found)))' | \
+            grep -viE 'password|token|secret|authorization' || true
       - if: always()
         run: docker compose ps --all
       - if: always()

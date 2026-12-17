@@ -49,3 +49,13 @@ class Deployment(TestCase):
         steps = workflow["jobs"]["cpu"]["steps"]
         self.assertTrue(any("deploy/model-requirements.txt" in s.get("run", "") for s in steps))
         self.assertEqual(workflow["jobs"]["sandbox"]["needs"], "cpu")
+
+    def test_cvat_supervisor_configuration(self):
+        services = yaml.safe_load(Path("compose.yaml").read_text())["services"]
+        for name in ("cvat-server", "cvat-worker"):
+            env = services[name]["environment"]
+            self.assertEqual(env["CVAT_REDIS_INMEM_PORT"], "6379")
+            self.assertEqual(env["CVAT_REDIS_ONDISK_PORT"], "6666")
+            self.assertIn("CVAT_REDIS_INMEM_PASSWORD", env)
+            self.assertIn("SMOKESCREEN_OPTS", env)
+            self.assertIn("opa", env["no_proxy"].split(","))
