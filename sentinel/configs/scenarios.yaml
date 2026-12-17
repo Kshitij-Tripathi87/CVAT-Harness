@@ -4,6 +4,13 @@ defaults:
   max_retries_per_object: 3
   dup_mask_iou_cutoff: 0.85
   delta_breaker_pct: 0.40
+  # Plausible target size in px^2. Larger components are scene context
+  # (snow fields, distractor patches, structures). Calibrate on the cal split.
+  max_object_area: 1100
+  min_object_area: 24
+  # Euclidean distance in BGR (or gray) from the robust background median.
+  # Polarity-free: works for dark vehicles, bright people and hot thermal targets.
+  blob_color_distance: 25.0
   # Bands are review routing, NOT calibrated probabilities. No auto-commit exists in v1.
   review_high_score: 0.85
   review_mid_score: 0.55

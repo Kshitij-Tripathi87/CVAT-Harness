@@ -1,6 +1,6 @@
 import numpy as np
 
-from sentinel.synth.generator import SCENARIO_IDS, generate_scene
+from sentinel.synth.generator import CLASS_PROFILES, SCENARIO_IDS, generate_scene
 
 
 def test_deterministic_for_same_seed():
@@ -36,3 +36,11 @@ def test_bad_scenario_and_frame_length():
     with pytest.raises(ValueError):
         generate_scene("nope", 1)
     assert len(generate_scene("clear_eo", 1, length=12)) == 12
+
+
+def test_class_profiles_are_separable_by_aspect_ratio():
+    """Labels must be inferable from shape alone, else the eval is a coin flip."""
+    means = {label: (sum(w) / 2) / (sum(h) / 2) for label, (w, h) in CLASS_PROFILES.items()}
+    ordered = sorted(means.items(), key=lambda kv: kv[1])
+    for (_, a), (_, b) in zip(ordered, ordered[1:]):
+        assert b - a > 0.5, f"classes too close by aspect ratio: {ordered}"

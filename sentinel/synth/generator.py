@@ -16,6 +16,16 @@ SCENARIO_IDS = ("clear_eo", "foggy_degraded", "infrared_thermal", "seasonal_shif
 LABELS = ("person", "vehicle_wheeled", "aircraft", "vessel")
 WIDTH, HEIGHT = 320, 240
 
+# Class-conditional size profiles (w range, h range). At low resolution,
+# shape is the only honest discriminator, so the generator makes classes
+# separable by aspect ratio instead of assigning labels at random.
+CLASS_PROFILES = {
+    "person": ((10, 14), (24, 34)),            # tall, narrow
+    "vehicle_wheeled": ((20, 28), (11, 15)),   # compact, wide-ish
+    "aircraft": ((26, 34), (8, 12)),           # wide span
+    "vessel": ((28, 38), (6, 9)),              # long, flat
+}
+
 
 @dataclass(frozen=True)
 class SceneObject:
@@ -56,13 +66,15 @@ def generate_scene(scenario: str, seed: int, length: int = 20) -> list[Synthetic
     count = int(rng.integers(2, 5))
     specs = []
     for _ in range(count):
-        w = int(rng.integers(10, 30))
-        h = int(rng.integers(10, 34))
+        label = str(rng.choice(LABELS))
+        (w_lo, w_hi), (h_lo, h_hi) = CLASS_PROFILES[label]
+        w = int(rng.integers(w_lo, w_hi + 1))
+        h = int(rng.integers(h_lo, h_hi + 1))
         x = int(rng.integers(0, WIDTH - w))
         y = int(rng.integers(HEIGHT // 4, HEIGHT - h))
         vx = float(rng.uniform(-1.5, 1.5))
         vy = float(rng.uniform(-0.5, 0.5))
-        specs.append((str(rng.choice(LABELS)), x, y, w, h, vx, vy))
+        specs.append((label, x, y, w, h, vx, vy))
     zones = []
     for _ in range(2):
         zx, zy = int(rng.integers(0, WIDTH - 40)), int(rng.integers(0, HEIGHT - 40))
