@@ -7,7 +7,13 @@ x-cvat: &cvat
   environment:
     CVAT_POSTGRES_HOST: cvat_db
     CVAT_POSTGRES_PASSWORD: ${CVAT_DB_PASSWORD:?Run python3 deploy/bootstrap.py}
+    # Supervisor and wait_for_deps.sh require explicit values even with Django defaults.
     CVAT_REDIS_INMEM_HOST: redis
+    CVAT_REDIS_INMEM_PORT: "6379"
+    CVAT_REDIS_INMEM_PASSWORD: ""
+    CVAT_REDIS_ONDISK_PORT: "6666"
+    SMOKESCREEN_OPTS: ""
+    no_proxy: opa,cvat-server,localhost,127.0.0.1
     CVAT_REDIS_ONDISK_HOST: kvrocks
     CVAT_ANALYTICS: "0"
     ALLOWED_HOSTS: "localhost,127.0.0.1,cvat-server"
@@ -132,9 +138,14 @@ services:
     ports: ["127.0.0.1:8080:8080", "127.0.0.1:8000:8000"]
     volumes: ["./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
     depends_on: [cvat-server, cvat-ui, harness]
-    networks: [sandbox, control]
+    networks: [sandbox, control, ingress]
 
 networks:
+  # Only the local reverse proxy needs a bridge for host port publication.
+  ingress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.host_binding_ipv4: "127.0.0.1"
   control: {internal: true}
   sandbox: {internal: true}
 volumes:

@@ -1,6 +1,10 @@
 # CVAT Harness
 
-**Phase 1 · synthetic CPU processing and verification**
+**Phase 2 · learned detection, segmentation and temporal tracking**
+
+[Model, results and reproduction](docs/learned-parts.md) cover the CPU model, live CVAT round trip, a tracking correction and the grayscale failure. The model is for synthetic review only.
+
+## Phase 1 · synthetic CPU processing and verification
 
 [Run the 300-frame sample](docs/phase-1.md) to generate images, CVAT XML, review records and a baseline comparison. The isolated live test requires a disposable CVAT server.
 
@@ -8,7 +12,7 @@
 
 ## Phase 0 planning service
 
-The CLI and HTTP service produce scoped, versioned run plans. The API saves plans in PostgreSQL and returns the original record for identical retries. No model executes and no service can commit annotations through the harness. The CVAT test UI itself remains editable for sandbox operators.
+The CLI and HTTP service produce scoped, versioned run plans. The API saves plans in PostgreSQL and returns the original record for identical retries. The planning service neither runs inference nor commits annotations. The separate experiment commands below the Phase 2 link run locally. The CVAT test UI itself remains editable for sandbox operators.
 
 ## Start a disposable development stack
 

@@ -15,3 +15,7 @@ deploy/*
 !profiles/synthetic.example.json
 !tests/
 !tests/sequence.json
+!deploy/model.Dockerfile
+!deploy/model-requirements.txt
+!deploy/cvat-requirements.txt
+!deploy/parts.sha256

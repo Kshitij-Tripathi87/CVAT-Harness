@@ -30,9 +30,17 @@ class Deployment(TestCase):
 
     def test_isolated_stack(self):
         stack = yaml.safe_load(Path("compose.yaml").read_text())
-        self.assertTrue(all(net["internal"] for net in stack["networks"].values()))
+        self.assertEqual(set(stack["networks"]), {"control", "sandbox", "ingress"})
+        for network in ("control", "sandbox"):
+            self.assertTrue(stack["networks"][network]["internal"])
+        self.assertEqual(stack["networks"]["ingress"]["driver_opts"][
+            "com.docker.network.bridge.host_binding_ipv4"], "127.0.0.1")
         services = stack["services"]
-        for service in services.values():
+        for name, service in services.items():
+            self.assertEqual("ingress" in service["networks"], name == "local")
+            self.assertEqual(bool(service.get("ports")), name == "local")
+            if name != "local":
+                self.assertTrue(set(service["networks"]) <= {"control", "sandbox"})
             self.assertFalse(service.get("privileged"))
             for port in service.get("ports", []):
                 self.assertTrue(port.startswith("127.0.0.1:"))
@@ -43,3 +51,19 @@ class Deployment(TestCase):
         self.assertTrue(all(v.endswith(":ro") for v in harness["volumes"]))
         self.assertFalse(set(harness["networks"]) & set(services["cvat_db"]["networks"]))
         self.assertEqual(set(harness["environment"]), {"PROFILE_PATH", "PLANNER_PASSWORD", "HARNESS_TOKEN"})
+
+    def test_verification_workflow_parses(self):
+        workflow = yaml.safe_load(Path(".github/workflows/phase0.yml").read_text())
+        steps = workflow["jobs"]["cpu"]["steps"]
+        self.assertTrue(any("deploy/model-requirements.txt" in s.get("run", "") for s in steps))
+        self.assertEqual(workflow["jobs"]["sandbox"]["needs"], "cpu")
+
+    def test_cvat_supervisor_configuration(self):
+        services = yaml.safe_load(Path("compose.yaml").read_text())["services"]
+        for name in ("cvat-server", "cvat-worker"):
+            env = services[name]["environment"]
+            self.assertEqual(env["CVAT_REDIS_INMEM_PORT"], "6379")
+            self.assertEqual(env["CVAT_REDIS_ONDISK_PORT"], "6666")
+            self.assertIn("CVAT_REDIS_INMEM_PASSWORD", env)
+            self.assertIn("SMOKESCREEN_OPTS", env)
+            self.assertIn("opa", env["no_proxy"].split(","))
