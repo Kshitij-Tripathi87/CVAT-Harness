@@ -1,0 +1,72 @@
+"""Opt-in loopback integration. Never accepts a pre-existing target ID."""
+import argparse
+import os
+from pathlib import Path
+import secrets
+
+import numpy as np
+
+from gateway.stages import ChromaSegmenter
+from harness.cvat_read import ImageTask, Target
+from harness.geometry import encode
+from harness.sample import LABELS, run, scene
+from spikes.roundtrip import roundtrip
+
+
+def exercise(client, directory, count):
+    from cvat_sdk import models
+
+    if str(client.get_server_version()) != "2.42.0":
+        raise ValueError("unexpected server")
+    run(directory, count)
+    marker = "harness-synthetic-" + secrets.token_hex(8)
+    project = client.projects.create(spec={"name": marker, "labels": [{"name": n} for n in LABELS]})
+    task = client.tasks.create_from_data(
+        spec=models.TaskWriteRequest(name=marker, project_id=project.id),
+        resources=[str(directory / "images" / f"{i:06d}.png") for i in range(count)],
+        data_params={"image_quality": 100, "sorting_method": "lexicographical"},
+    )
+    target = Target(project_id=project.id, task_id=task.id)
+    print(f"New synthetic project {project.id}, task {task.id}", flush=True)
+    reader = ImageTask(client, target)
+    mapping = {name: key for key, name in reader.labels.items()}
+    if sorted(mapping) != sorted(LABELS) or len(reader.frames) != count:
+        raise ValueError("unexpected sandbox project")
+    candidates = []
+    provider = ChromaSegmenter()
+    for i in range(count):
+        image, _ = reader.frame(i)
+        rgb = np.asarray(image)
+        original, expected = scene(i)
+        if not np.array_equal(original, rgb):
+            raise ValueError("server frame differs from original")
+        for label, mask in provider.segment(rgb).items():
+            if not np.array_equal(mask, expected[label]):
+                raise ValueError("synthetic mask mismatch")
+            if mask.any():
+                candidates.append(dict(type="mask", frame=i, label_id=mapping[label],
+                                       points=encode(mask), source="auto", attributes=[]))
+
+    def patch(action, shapes):
+        body = models.PatchedLabeledDataRequest(
+            shapes=[models.LabeledShapeRequest(**s) for s in shapes])
+        data, _ = task.api.partial_update_annotations(
+            action=action, id=task.id, patched_labeled_data_request=body)
+        if action == "create":
+            return data.to_dict()["shapes"]
+
+    return roundtrip(directory / "journal.sqlite3", target, candidates, reader.annotations,
+                     lambda shapes: patch("create", shapes), lambda shapes: patch("delete", shapes))
+
+
+if __name__ == "__main__":
+    from cvat_sdk import make_client
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--new-disposable-project", action="store_true", required=True)
+    parser.add_argument("--frames", type=int, default=12, choices=range(1, 301), metavar="1..300")
+    args = parser.parse_args()
+    directory = Path("runs") / ("live-" + secrets.token_hex(8))
+    credentials = (os.environ["CVAT_TEST_USER"], os.environ["CVAT_TEST_PASSWORD"])
+    with make_client("http://127.0.0.1:8080", credentials=credentials) as client:
+        print(exercise(client, directory, args.frames))

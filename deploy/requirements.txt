@@ -13,3 +13,5 @@ starlette==0.46.2
 typing-extensions==4.13.2
 typing-inspection==0.4.1
 uvicorn==0.34.3
+numpy==2.3.5
+pillow==12.2.0
