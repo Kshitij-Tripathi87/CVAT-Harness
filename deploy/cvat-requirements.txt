@@ -1,0 +1,2 @@
+-r requirements.txt
+cvat-sdk==2.42.0
