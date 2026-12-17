@@ -3,7 +3,7 @@ on:
   push:
     branches: ["main", "phase-*/**"]
   pull_request:
-    branches: [main, "phase-0/foundation"]
+    branches: [main, "phase-0/foundation", "phase-1/shadow-slice"]
     types: [opened, reopened, ready_for_review, synchronize]
   workflow_dispatch:
 permissions:
@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install --only-binary=:all: -r deploy/test-requirements.txt
+      - run: python -m pip install --only-binary=:all: -r deploy/test-requirements.txt -r deploy/model-requirements.txt
       - run: python -m pip check
       - run: ruff check .
       - run: python -m unittest discover -v
