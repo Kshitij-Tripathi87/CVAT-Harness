@@ -43,3 +43,9 @@ class Deployment(TestCase):
         self.assertTrue(all(v.endswith(":ro") for v in harness["volumes"]))
         self.assertFalse(set(harness["networks"]) & set(services["cvat_db"]["networks"]))
         self.assertEqual(set(harness["environment"]), {"PROFILE_PATH", "PLANNER_PASSWORD", "HARNESS_TOKEN"})
+
+    def test_verification_workflow_parses(self):
+        workflow = yaml.safe_load(Path(".github/workflows/phase0.yml").read_text())
+        steps = workflow["jobs"]["cpu"]["steps"]
+        self.assertTrue(any("deploy/model-requirements.txt" in s.get("run", "") for s in steps))
+        self.assertEqual(workflow["jobs"]["sandbox"]["needs"], "cpu")
