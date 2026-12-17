@@ -88,6 +88,18 @@ def run(directory: Path, count=300, provider=None):
     provider = provider or ChromaSegmenter()
     identity = digest([profile.model_dump(), code_version(), provider.revision, count])
     directory.mkdir(parents=True, exist_ok=True)
+    # Only resume a directory created by this sample command. Never replace user files.
+    if directory.is_symlink() or any(child.is_symlink() for child in directory.iterdir()):
+        raise ValueError("sample output may not contain symlinks")
+    marker = directory / ".sample"
+    if marker.exists():
+        if marker.read_text() != identity:
+            raise ValueError("scope, code or inputs changed, use a fresh sample directory")
+    elif any(directory.iterdir()):
+        raise ValueError("sample output directory must be empty")
+    else:
+        with marker.open("x") as handle:
+            handle.write(identity)
     images = directory / "images"
     images.mkdir(exist_ok=True)
     root = ET.Element("annotations")

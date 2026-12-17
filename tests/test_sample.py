@@ -53,6 +53,13 @@ class Sample(TestCase):
         self.assertEqual(resumed["xml_sha256"], run(self.root / "fresh", 10)["xml_sha256"])
         self.assertEqual(run(self.root, 10)["checkpoint_hits"], 10)
 
+    def test_existing_output_protected(self):
+        path = self.root / "annotations.xml"
+        path.write_bytes(b"existing")
+        with self.assertRaises(ValueError):
+            run(self.root, 2)
+        self.assertEqual(path.read_bytes(), b"existing")
+
     def test_changed_frame_blocked(self):
         run(self.root, 2)
         (self.root / "images" / "000000.png").write_bytes(b"changed")
