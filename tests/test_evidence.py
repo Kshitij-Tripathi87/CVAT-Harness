@@ -85,8 +85,20 @@ class Probes(TestCase):
         conn.getresponse.return_value.status = 302
         with self.assertRaises(ValueError):
             cvat.inventory()
-        conn.request.assert_called_once_with("GET", "/api/server/about", headers={"Accept": "application/json"})
+        conn.request.assert_called_once_with("GET", "/api/server/about", headers={"Accept": "application/vnd.cvat+json"})
         conn.close.assert_called_once()
+
+    @patch("spikes.cvat.HTTPConnection")
+    def test_authenticated_media_type(self, connection):
+        conn = connection.return_value
+        response = conn.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'{"shapes":[]}'
+        self.assertEqual(cvat.read("tasks/2/annotations/", "example"), {"shapes": []})
+        conn.request.assert_called_once_with(
+            "GET", "/api/tasks/2/annotations/",
+            headers={"Accept": "application/vnd.cvat+json", "Authorization": "Token example"},
+        )
 
     @patch("spikes.cvat.read")
     def test_redacted_inventory(self, read):

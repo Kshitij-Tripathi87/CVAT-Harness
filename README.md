@@ -4,6 +4,8 @@
 
 [Run the 300-frame sample](docs/phase-1.md) to generate images, CVAT XML, review records and a baseline comparison. The isolated live test requires a disposable CVAT server.
 
+[Live CVAT results](docs/live-verification.md) include the 300-frame writeback and rollback, track probe, browser checks and native backup restore.
+
 ## Phase 0 planning service
 
 The CLI and HTTP service produce scoped, versioned run plans. The API saves plans in PostgreSQL and returns the original record for identical retries. No model executes and no service can commit annotations through the harness. The CVAT test UI itself remains editable for sandbox operators.

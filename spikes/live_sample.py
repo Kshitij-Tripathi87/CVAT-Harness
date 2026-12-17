@@ -1,8 +1,11 @@
 """Opt-in loopback integration. Never accepts a pre-existing target ID."""
+
 import argparse
+import json
 import os
-from pathlib import Path
 import secrets
+import time
+from pathlib import Path
 
 import numpy as np
 
@@ -18,9 +21,12 @@ def exercise(client, directory, count):
 
     if str(client.get_server_version()) != "2.42.0":
         raise ValueError("unexpected server")
-    run(directory, count)
+    started = time.monotonic()
+    sample = run(directory, count)
     marker = "harness-synthetic-" + secrets.token_hex(8)
-    project = client.projects.create(spec={"name": marker, "labels": [{"name": n} for n in LABELS]})
+    project = client.projects.create(
+        spec={"name": marker, "labels": [{"name": n} for n in LABELS]}
+    )
     task = client.tasks.create_from_data(
         spec=models.TaskWriteRequest(name=marker, project_id=project.id),
         resources=[str(directory / "images" / f"{i:06d}.png") for i in range(count)],
@@ -32,6 +38,7 @@ def exercise(client, directory, count):
     mapping = {name: key for key, name in reader.labels.items()}
     if sorted(mapping) != sorted(LABELS) or len(reader.frames) != count:
         raise ValueError("unexpected sandbox project")
+    uploaded = time.monotonic()
     candidates = []
     provider = ChromaSegmenter()
     for i in range(count):
@@ -44,19 +51,80 @@ def exercise(client, directory, count):
             if not np.array_equal(mask, expected[label]):
                 raise ValueError("synthetic mask mismatch")
             if mask.any():
-                candidates.append(dict(type="mask", frame=i, label_id=mapping[label],
-                                       points=encode(mask), source="auto", attributes=[]))
+                candidates.append(
+                    dict(
+                        type="mask",
+                        frame=i,
+                        label_id=mapping[label],
+                        points=encode(mask),
+                        source="auto",
+                        attributes=[],
+                    )
+                )
+
+    frames_checked = time.monotonic()
+    if not candidates or len(candidates) != sample["review"]:
+        raise ValueError("candidate count differs from source")
+    snapshots = []
+    requests = []
+
+    def read():
+        result = reader.annotations()
+        name = f"read-{len(snapshots):02d}.json"
+        with (directory / name).open("x") as stream:
+            json.dump(result, stream, sort_keys=True)
+        snapshots.append(
+            {
+                "file": name,
+                "shapes": len(result["shapes"]),
+                "tracks": len(result["tracks"]),
+                "tags": len(result["tags"]),
+            }
+        )
+        return result
 
     def patch(action, shapes):
+        begin = time.monotonic()
         body = models.PatchedLabeledDataRequest(
-            shapes=[models.LabeledShapeRequest(**s) for s in shapes])
-        data, _ = task.api.partial_update_annotations(
-            action=action, id=task.id, patched_labeled_data_request=body)
+            shapes=[models.LabeledShapeRequest(**s) for s in shapes]
+        )
+        data, response = task.api.partial_update_annotations(
+            action=action, id=task.id, patched_labeled_data_request=body
+        )
+        requests.append(
+            {
+                "action": action,
+                "status": response.status,
+                "count": len(shapes),
+                "seconds": round(time.monotonic() - begin, 3),
+            }
+        )
         if action == "create":
             return data.to_dict()["shapes"]
 
-    return roundtrip(directory / "journal.sqlite3", target, candidates, reader.annotations,
-                     lambda shapes: patch("create", shapes), lambda shapes: patch("delete", shapes))
+    result = roundtrip(
+        directory / "journal.sqlite3",
+        target,
+        candidates,
+        read,
+        lambda shapes: patch("create", shapes),
+        lambda shapes: patch("delete", shapes),
+    )
+
+    result.update(
+        scope=target.model_dump(),
+        frames_verified=count,
+        server=str(client.get_server_version()),
+        requests=requests,
+        snapshots=snapshots,
+        source_sha256=sample["source_plan"]["inputs"]["request"]["source_sha256"],
+        setup_seconds=round(uploaded - started, 3),
+        frame_check_seconds=round(frames_checked - uploaded, 3),
+        total_seconds=round(time.monotonic() - started, 3),
+    )
+    with (directory / "live-receipt.json").open("x") as stream:
+        json.dump(result, stream, indent=2)
+    return result
 
 
 if __name__ == "__main__":
@@ -64,9 +132,11 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--new-disposable-project", action="store_true", required=True)
-    parser.add_argument("--frames", type=int, default=12, choices=range(1, 301), metavar="1..300")
+    parser.add_argument(
+        "--frames", type=int, default=12, choices=range(1, 301), metavar="1..300"
+    )
     args = parser.parse_args()
     directory = Path("runs") / ("live-" + secrets.token_hex(8))
     credentials = (os.environ["CVAT_TEST_USER"], os.environ["CVAT_TEST_PASSWORD"])
     with make_client("http://127.0.0.1:8080", credentials=credentials) as client:
-        print(exercise(client, directory, args.frames))
+        print(json.dumps(exercise(client, directory, args.frames)))

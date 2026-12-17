@@ -59,6 +59,7 @@ jobs:
             python3 /home/django/manage.py createsuperuser --noinput \
             --username "$CVAT_TEST_USER" --email harness-ci@example.invalid
           python -m spikes.live_sample --new-disposable-project --frames 12
+          python -m spikes.live_sample --new-disposable-project --frames 300
       - if: always()
         run: docker compose ps --all
       - if: always()

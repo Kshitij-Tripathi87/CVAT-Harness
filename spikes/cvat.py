@@ -10,9 +10,9 @@ from harness.contracts import digest
 
 def read(path, token=None):
     connection = HTTPConnection("127.0.0.1", 8080, timeout=10)
-    headers = {"Accept": "application/json"}
+    headers = {"Accept": "application/vnd.cvat+json"}
     if token:
-        headers["Authorization"] = f"Bearer {token}"
+        headers["Authorization"] = f"Token {token}"
     try:
         connection.request("GET", "/api/" + path, headers=headers)
         response = connection.getresponse()
@@ -43,7 +43,7 @@ def inventory(task_id=None):
     prefix = f"tasks/{task_id}"
     task = read(prefix, token)
     meta = read(prefix + "/data/meta", token)
-    annotations = read(prefix + "/annotations", token)
+    annotations = read(prefix + "/annotations/", token)
     if task["id"] != task_id or task["size"] != meta["size"]:
         raise ValueError("inconsistent task metadata")
     counts = {}

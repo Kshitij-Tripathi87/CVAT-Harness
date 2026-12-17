@@ -16,7 +16,7 @@ def connection():
     import psycopg
     try:
         with psycopg.connect(
-            host="postgres", dbname="harness", user="planner",
+            host=os.getenv("PGHOST", "postgres"), dbname="harness", user="planner",
             password=os.environ["PLANNER_PASSWORD"], connect_timeout=3,
             options="-c statement_timeout=5000",
         ) as db:
