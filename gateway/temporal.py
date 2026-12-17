@@ -44,7 +44,8 @@ class Tracker:
             for j, d in enumerate(current):
                 if d.label != s.label:
                     continue
-                scale = max(1.0, s.size.max())
+                # Symmetric scale permits objects to emerge from a clipped sliver.
+                scale = max(1.0, s.size.max(), d.size.max())
                 delta = np.abs(np.r_[d.centre - predicted, d.size - s.size]) / scale
                 if np.linalg.norm(delta[:2]) <= 1.75:
                     features.append(delta)

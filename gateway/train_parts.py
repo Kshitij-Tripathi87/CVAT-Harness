@@ -39,7 +39,7 @@ def scenes(rng, n):
 
 
 def batch(rng, n):
-    # Motion residuals and size changes in units of the previous box's longest side.
+    # Motion residuals and size changes in units of the larger box's longest side.
     # Positive pairs include clipping and sudden shifts of the visible centroid.
     features = np.abs(rng.normal(size=(512, 4)))
     match = rng.random(512) < 0.55
