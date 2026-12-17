@@ -104,6 +104,7 @@ services:
     command:
       - run
       - --server
+      - --disable-telemetry
       - --log-level=error
       - --set=services.cvat.url=http://cvat-server:8080
       - --set=bundles.cvat.service=cvat
