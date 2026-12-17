@@ -1,0 +1,45 @@
+# CVAT Harness
+
+**Phase 0 · read-only planning and baseline measurement**
+
+The CLI and HTTP service produce scoped, versioned run plans. The API saves plans in PostgreSQL and returns the original record for identical retries. No model executes and no service can commit annotations through the harness. The CVAT test UI itself remains editable for sandbox operators.
+
+## Start a disposable development stack
+
+Use a private checkout on a Linux Docker host with Compose v2 and Python 3.12. The initial build requires access to approved image and wheel sources. Use synthetic data only. Run from the repository root.
+
+```sh
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r deploy/test-requirements.txt
+python deploy/bootstrap.py
+export VERSION="$(git rev-parse HEAD)"
+docker compose config --quiet
+docker compose up -d
+python -m spikes.smoke
+```
+
+Bootstrap creates a private, random local `.env` once. Retain it for the life of the volumes. The smoke test waits for the sandbox, verifies the CVAT version, submits one synthetic plan, replays it, reads it back and checks rejection of a conflicting request. Stop with `docker compose down` to preserve local volumes.
+
+| Local destination | Purpose |
+|---|---|
+| [Harness health](http://127.0.0.1:8000/v1/health) | Checks planner database, pgvector and profile loading |
+| [Test CVAT](http://127.0.0.1:8080) | Dedicated community sandbox with its own PostgreSQL, Redis, Kvrocks, OPA and worker |
+| [Server inventory](http://127.0.0.1:8080/api/server/about) | Version check used by the read-only probe |
+
+Create the first **test-only** UI account interactively after migrations with `docker compose exec cvat-server bash -ic 'python3 ~/manage.py createsuperuser'`. Keep the account separate from Enterprise.
+
+## Run the CPU checks without Docker
+
+Use the same virtual environment. The zero digest in the sample is a placeholder. The 3,000-frame input is a count for planning, with no image bytes.
+
+```sh
+ruff check .
+python -m unittest discover -v
+python -m harness tests/sequence.json --windows
+python -m eval.baseline tests/synthetic.json
+```
+
+For the sample, expect 27 windows with 128 frames and 16 frames of context overlap. Each owned range starts at `owned_start` and stops before `end`. Independent images share batches only and have zero overlap. The four-frame regression deliberately includes errors and tests the evaluator.
+
+See the [operator runbook](docs/runbook.md), [phase gates and technical decisions](docs/phase-0.md) and [v2 engineering plan](docs/master-plan-v2.md).
