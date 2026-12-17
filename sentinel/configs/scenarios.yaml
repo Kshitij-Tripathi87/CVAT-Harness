@@ -1,0 +1,62 @@
+# Initial calibration defaults. Tune ONLY on the cal split; never on test.
+schema_version: scenarios.v1
+defaults:
+  max_retries_per_object: 3
+  dup_mask_iou_cutoff: 0.85
+  delta_breaker_pct: 0.40
+  # Bands are review routing, NOT calibrated probabilities. No auto-commit exists in v1.
+  review_high_score: 0.85
+  review_mid_score: 0.55
+scenarios:
+  clear_eo:
+    preprocess: identity
+    sahi_grid: [2, 2]
+    sahi_overlap: 0.20
+    det_conf_min: 0.30
+    small_obj_zoom_px: 40
+    max_occlusion_hold_frames: 15
+    keyframe_redetect_interval: 25
+    triage_weights: {det: 0.30, sam_iou: 0.35, temporal: 0.20, geom: 0.15}
+    occlusion_penalty: 0.20
+    vlm_rules:
+      - "exclude cast ground shadows and window reflections"
+      - "keep tight contour around vehicle body, excluding dust trails"
+  foggy_degraded:
+    preprocess: clahe_dehaze
+    sahi_grid: [3, 2]
+    sahi_overlap: 0.25
+    det_conf_min: 0.22
+    small_obj_zoom_px: 48
+    max_occlusion_hold_frames: 25
+    keyframe_redetect_interval: 15
+    triage_weights: {det: 0.20, sam_iou: 0.35, temporal: 0.25, geom: 0.20}
+    occlusion_penalty: 0.15
+    vlm_rules:
+      - "reject bright fog halos and headlight bloom cones"
+      - "mark occluded=true when silhouette fades below ~70% visibility"
+  infrared_thermal:
+    preprocess: thermal_percentile_stretch
+    sahi_grid: [2, 2]
+    sahi_overlap: 0.20
+    det_conf_min: 0.25
+    small_obj_zoom_px: 36
+    max_occlusion_hold_frames: 40
+    keyframe_redetect_interval: 12
+    triage_weights: {det: 0.25, sam_iou: 0.30, temporal: 0.30, geom: 0.15}
+    occlusion_penalty: 0.10
+    vlm_rules:
+      - "exclude engine exhaust plumes and hot ground reflections"
+      - "separate target body from thermal bloom artifacts"
+  seasonal_shift:
+    preprocess: adaptive_glare_clahe
+    sahi_grid: [2, 2]
+    sahi_overlap: 0.22
+    det_conf_min: 0.26
+    small_obj_zoom_px: 42
+    max_occlusion_hold_frames: 20
+    keyframe_redetect_interval: 18
+    triage_weights: {det: 0.25, sam_iou: 0.35, temporal: 0.20, geom: 0.20}
+    occlusion_penalty: 0.18
+    vlm_rules:
+      - "reject snowbanks, tree stumps, and glare patches on wet ice"
+      - "preserve camouflaged vehicle edges against foliage or snow"
