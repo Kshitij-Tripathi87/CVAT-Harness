@@ -30,7 +30,10 @@ class Contract(BaseModel):
 
 class CvatTarget(Contract):
     edition: Edition
-    server_url: str = Field(pattern=r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?$")
+    # Loopback by default; an on-prem server address is allowed only over TLS.
+    server_url: str = Field(
+        pattern=r"^(https?://(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?|https://[A-Za-z0-9]([A-Za-z0-9.-]{0,252}[A-Za-z0-9])?(:\d{1,5})?)$"
+    )
     organization_id: int | None = Field(default=None, gt=0)
     project_id: int = Field(gt=0)
     task_id: int = Field(gt=0)
@@ -40,6 +43,11 @@ class CvatTarget(Contract):
         if self.edition == "community" and self.organization_id is not None:
             raise ValueError("community CVAT has no organizations")
         return self
+
+    @property
+    def is_loopback(self) -> bool:
+        host = self.server_url.split("://", 1)[1].split(":", 1)[0].split("/", 1)[0]
+        return host in ("127.0.0.1", "localhost", "[::1]")
 
 
 class TaskSpec(Contract):

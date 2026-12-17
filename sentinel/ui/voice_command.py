@@ -18,7 +18,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-STATES = ("READY", "LISTENING", "UNDERSTANDING", "WORKING", "RESULT")
+# Canonical ladder shared with docs/server-pilot-delivery-plan.md ("Voice and agent behavior").
+STATES = ("OFF", "ARMED", "LISTENING", "TRANSCRIBING", "INTERPRETING", "WORKING", "REVIEW",
+          "VERIFIED", "FAILED", "CANCELLED")
 
 
 class VoiceStateError(RuntimeError):
@@ -41,7 +43,7 @@ class ResolvedCommand:
 @dataclass
 class VoiceSession:
     wake_word: str = "sentinel"
-    state: str = "READY"
+    state: str = "ARMED"
     transcript: str = ""
     pending: ResolvedCommand | None = None
     last_result: str = ""
@@ -56,14 +58,23 @@ class VoiceSession:
     # -- events ----------------------------------------------------------
     def heard_wake_word(self) -> None:
         """Wake word: open the mic, or interrupt speech and start over."""
-        if self.state == "READY":
+        if self.state == "ARMED":
             self._to("LISTENING", "wake")
-        elif self.state == "RESULT":
+        elif self.state in ("REVIEW", "VERIFIED", "FAILED", "CANCELLED"):
             self._to("LISTENING", "wake_again")
-        elif self.state in ("LISTENING", "UNDERSTANDING", "WORKING"):
+        elif self.state in ("LISTENING", "TRANSCRIBING", "INTERPRETING", "WORKING"):
             self._to("LISTENING", "wake_interrupt")
         self.transcript = ""
         self.pending = None
+
+    def set_enabled(self, enabled: bool) -> None:
+        """Voice can be switched off entirely; off means no capture at all."""
+        if not enabled:
+            self.transcript = ""
+            self.pending = None
+            self._to("OFF", "disabled")
+        elif self.state == "OFF":
+            self._to("ARMED", "enabled")
 
     def heard_speech(self, text: str) -> None:
         if self.state != "LISTENING":
@@ -73,38 +84,56 @@ class VoiceSession:
             return
         self.transcript = (self.transcript + " " + text).strip()
 
+    def transcribe(self) -> str:
+        """Listening audio handed to server STT. The transcript is data, not authorization."""
+        if self.state != "LISTENING":
+            raise VoiceStateError(f"nothing to transcribe in {self.state}")
+        self._to("TRANSCRIBING", "speech_end")
+        return self.transcript
+
     def stop(self) -> None:
         """End listening immediately; captured audio is discarded."""
         self.transcript = ""
         self.pending = None
-        self._to("READY", "stop")
+        self._to("ARMED" if self.state != "OFF" else "OFF", "stop")
 
     def resolve(self, command: ResolvedCommand) -> None:
-        if self.state != "LISTENING":
+        if self.state not in ("LISTENING", "TRANSCRIBING"):
             raise VoiceStateError(f"cannot resolve in {self.state}")
         if not command.transcript:
             command.transcript = self.transcript
         self.pending = command
-        self._to("UNDERSTANDING", "resolved")
+        self._to("INTERPRETING", "resolved")
 
     def confirm(self) -> ResolvedCommand:
         """The human confirmed the action card; work may start."""
-        if self.state != "UNDERSTANDING" or self.pending is None:
+        if self.state != "INTERPRETING" or self.pending is None:
             raise VoiceStateError("nothing to confirm")
         self._to("WORKING", "confirmed")
         return self.pending
 
     def reject(self) -> None:
-        if self.state != "UNDERSTANDING":
+        if self.state != "INTERPRETING":
             raise VoiceStateError("nothing to reject")
         self.pending = None
-        self._to("READY", "rejected")
+        self._to("ARMED", "rejected")
 
     def finish(self, result: str) -> None:
         if self.state != "WORKING":
             raise VoiceStateError(f"cannot finish in {self.state}")
         self.last_result = result
-        self._to("RESULT", "finished")
+        self._to("REVIEW", "finished")
+
+    def verify(self, ok: bool) -> None:
+        """A CVAT write is verified only by readback, never by the agent's claim."""
+        if self.state != "REVIEW":
+            raise VoiceStateError(f"nothing to verify in {self.state}")
+        self._to("VERIFIED" if ok else "FAILED", "readback")
+
+    def cancel(self) -> None:
+        if self.state not in ("WORKING", "INTERPRETING"):
+            raise VoiceStateError(f"nothing to cancel in {self.state}")
+        self._to("CANCELLED", "cancel")
 
     def request_write(self, command: ResolvedCommand) -> str:
         """Voice can only *request* a write; it never approves one."""

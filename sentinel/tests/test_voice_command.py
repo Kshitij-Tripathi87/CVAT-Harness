@@ -13,12 +13,15 @@ def test_happy_path():
     v.heard_wake_word()
     assert v.state == "LISTENING"
     v.heard_speech("find people in the next 200 frames")
+    assert v.transcribe() == "find people in the next 200 frames"
     v.resolve(cmd())
-    assert v.state == "UNDERSTANDING" and v.pending is not None
+    assert v.state == "INTERPRETING" and v.pending is not None
     out = v.confirm()
     assert v.state == "WORKING" and out.action == "suggest"
     v.finish("12 proposals staged for review")
-    assert v.state == "RESULT" and "12 proposals" in v.last_result
+    assert v.state == "REVIEW" and "12 proposals" in v.last_result
+    v.verify(True)
+    assert v.state == "VERIFIED"
 
 
 def test_wake_again_interrupts_and_clears():
@@ -37,10 +40,10 @@ def test_stop_word_and_stop_control():
     v.heard_wake_word()
     v.heard_speech("find vehicles")
     v.heard_speech("stop")
-    assert v.state == "READY" and v.transcript == ""
+    assert v.state == "ARMED" and v.transcript == ""
     v.heard_wake_word()
     v.stop()
-    assert v.state == "READY"
+    assert v.state == "ARMED"
 
 
 def test_speech_requires_listening():
@@ -60,7 +63,7 @@ def test_reject_returns_to_ready():
     v.heard_wake_word()
     v.resolve(cmd())
     v.reject()
-    assert v.state == "READY" and v.pending is None
+    assert v.state == "ARMED" and v.pending is None
 
 
 def test_voice_never_approves_a_write():
@@ -76,4 +79,38 @@ def test_history_is_recorded():
     v = VoiceSession()
     v.heard_wake_word()
     v.stop()
-    assert v.history == [("READY", "wake"), ("LISTENING", "stop")]
+    assert v.history == [("ARMED", "wake"), ("LISTENING", "stop")]
+
+
+def test_disabled_voice_captures_nothing():
+    v = VoiceSession()
+    v.set_enabled(False)
+    assert v.state == "OFF"
+    v.heard_wake_word()  # ignored: stays OFF
+    assert v.state == "OFF"
+    with pytest.raises(VoiceStateError):
+        v.heard_speech("hello")
+    v.set_enabled(True)
+    assert v.state == "ARMED"
+
+
+def test_verify_requires_review_and_readback():
+    v = VoiceSession()
+    with pytest.raises(VoiceStateError):
+        v.verify(True)
+    v.heard_wake_word()
+    v.resolve(cmd())
+    v.confirm()
+    v.finish("done")
+    v.verify(False)
+    assert v.state == "FAILED"
+
+
+def test_cancel_only_from_active_states():
+    v = VoiceSession()
+    with pytest.raises(VoiceStateError):
+        v.cancel()
+    v.heard_wake_word()
+    v.resolve(cmd())
+    v.cancel()
+    assert v.state == "CANCELLED"

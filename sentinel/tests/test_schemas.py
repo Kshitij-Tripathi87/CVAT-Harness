@@ -13,7 +13,10 @@ def target(**kw):
 
 def test_loopback_only():
     with pytest.raises(ValidationError):
-        target(server_url="https://cvat.example.com")
+        target(server_url="http://10.0.0.5:8080")  # plain HTTP is loopback-only
+    private = target(server_url="https://cvat-harness.internal.example")
+    assert not private.is_loopback
+    assert target().is_loopback
 
 
 def test_community_rejects_organization():
