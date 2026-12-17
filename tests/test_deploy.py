@@ -1,0 +1,45 @@
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+
+import yaml
+
+
+class Deployment(TestCase):
+    def test_credentials_created_once(self):
+        with TemporaryDirectory() as tmp:
+            command = [sys.executable, str(Path("deploy/bootstrap.py").resolve())]
+            subprocess.run(command, check=True, cwd=tmp)
+            path = Path(tmp, ".env")
+            keys = path.read_bytes()
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(len(set(k.split(b"=")[1] for k in keys.splitlines())), 4)
+            self.assertNotEqual(subprocess.run(command, cwd=tmp, capture_output=True).returncode, 0)
+            self.assertEqual(path.read_bytes(), keys)
+
+    def test_private_paths_ignored(self):
+        for path in (".env", ".env.prod", "data/a.json", "models/test.pt",
+                     "profiles/private.example.json", "secrets/cvat", "gold/labels.json",
+                     "frames/1.png", "runs/receipt.json", "weights/model", "guidelines/sop.md"):
+            with self.subTest(path=path):
+                subprocess.run(["git", "check-ignore", "-q", "--", path], check=True,
+                               env={**os.environ, "GIT_CONFIG_GLOBAL": os.devnull})
+
+    def test_isolated_stack(self):
+        stack = yaml.safe_load(Path("compose.yaml").read_text())
+        self.assertTrue(all(net["internal"] for net in stack["networks"].values()))
+        services = stack["services"]
+        for service in services.values():
+            self.assertFalse(service.get("privileged"))
+            for port in service.get("ports", []):
+                self.assertTrue(port.startswith("127.0.0.1:"))
+            for volume in service.get("volumes", []):
+                self.assertNotIn("docker.sock", volume)
+        harness = services["harness"]
+        self.assertTrue(harness["read_only"])
+        self.assertTrue(all(v.endswith(":ro") for v in harness["volumes"]))
+        self.assertFalse(set(harness["networks"]) & set(services["cvat_db"]["networks"]))
+        self.assertEqual(set(harness["environment"]), {"PROFILE_PATH", "PLANNER_PASSWORD", "HARNESS_TOKEN"})

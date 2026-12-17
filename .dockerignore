@@ -1,0 +1,17 @@
+**
+!deploy/
+deploy/*
+!deploy/requirements.txt
+!deploy/Dockerfile
+!harness/
+!harness/*.py
+!gateway/
+!gateway/*.py
+!eval/
+!eval/*.py
+!spikes/
+!spikes/*.py
+!profiles/
+!profiles/synthetic.example.json
+!tests/
+!tests/sequence.json

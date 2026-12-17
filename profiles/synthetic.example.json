@@ -1,0 +1,13 @@
+{
+  "schema_version": "profile.v1",
+  "organization": "local",
+  "project": "synthetic",
+  "ontology_revision": "example-v1",
+  "memory_revision": "empty",
+  "policy_revision": "shadow-v1",
+  "modalities": ["rgb", "grayscale", "thermal"],
+  "window": 128,
+  "overlap": 16,
+  "data_directory": "synthetic",
+  "models": {}
+}

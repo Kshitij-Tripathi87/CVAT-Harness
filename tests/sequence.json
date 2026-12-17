@@ -1,0 +1,8 @@
+{
+  "schema_version": "plan.v1",
+  "mode": "shadow",
+  "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "media": "sequence",
+  "modality": "rgb",
+  "frame_count": 3000
+}

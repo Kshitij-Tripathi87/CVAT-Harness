@@ -21,7 +21,7 @@ guidelines/
 references/
 prompts/
 profiles/*
-!profiles/*.example.json
+!profiles/synthetic.example.json
 *.jpg
 *.jpeg
 *.png
@@ -59,3 +59,20 @@ __pycache__/
 .coverage
 *.log
 .DS_Store
+# Keep exported annotations and local prompts out of the index too.
+exports/
+annotations/
+datasets/
+checkpoints/
+*.xml
+*.npy
+*.npz
+*.parquet
+*.pkl
+*.joblib
+*.bin.*
+*.safetensors.*
+*.mov
+*.m4v
+*.yuv
+*.raw
