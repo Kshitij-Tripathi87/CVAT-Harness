@@ -59,3 +59,7 @@ python -m spikes.restore_parts runs/parts runs/review --restore-new-tasks
 ```
 
 For review, import the two task backups individually. One contains masks and one contains tracked rectangles. Do not count them together as two sets of detected objects.
+
+## CI boundary
+
+The sandbox job trains a new ephemeral checkpoint, generates geometric ground truth directly from the scene generator and creates a fresh reference task. It checks its own trained digest, runs the model on all 300 CVAT frames, scores the result, verifies writeback and rollback on two disposable tasks and restores both backups. The job does not promote its checkpoint or publish images. The earlier Phase 1 probes run separately on their own disposable projects.

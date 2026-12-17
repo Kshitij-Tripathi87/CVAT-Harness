@@ -30,9 +30,17 @@ class Deployment(TestCase):
 
     def test_isolated_stack(self):
         stack = yaml.safe_load(Path("compose.yaml").read_text())
-        self.assertTrue(all(net["internal"] for net in stack["networks"].values()))
+        self.assertEqual(set(stack["networks"]), {"control", "sandbox", "ingress"})
+        for network in ("control", "sandbox"):
+            self.assertTrue(stack["networks"][network]["internal"])
+        self.assertEqual(stack["networks"]["ingress"]["driver_opts"][
+            "com.docker.network.bridge.host_binding_ipv4"], "127.0.0.1")
         services = stack["services"]
-        for service in services.values():
+        for name, service in services.items():
+            self.assertEqual("ingress" in service["networks"], name == "local")
+            self.assertEqual(bool(service.get("ports")), name == "local")
+            if name != "local":
+                self.assertTrue(set(service["networks"]) <= {"control", "sandbox"})
             self.assertFalse(service.get("privileged"))
             for port in service.get("ports", []):
                 self.assertTrue(port.startswith("127.0.0.1:"))

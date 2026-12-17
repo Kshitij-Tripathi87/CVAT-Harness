@@ -44,3 +44,7 @@ On the approved GPU host run `python -m spikes.gpu` first. During each separatel
 ## Release discipline
 
 Create a separate branch for each phase. Require tests and the phase exit evidence before merging. Keep private GPU jobs off untrusted pull requests. Once a GPU host and licensed adapters are approved, configure nightly model regression on the internal runner against a frozen mounted sample. A release candidate must pass the reviewed hardware and integration gates before tagging. Build the versioned image once, record the image digest, scan and sign the offline bundle and deploy that digest without rebuilding. The development Compose file builds locally and includes a sandbox. It is unsuitable for production deployment. Verify actual egress isolation, identity, TLS, storage limits and restoration independently.
+
+## Development proxy
+
+Only the Nginx proxy joins the non-internal bridge used to publish ports 8000 and 8080 on 127.0.0.1. The proxy can have outbound connectivity. Application, worker and data containers remain on internal networks. Use the disposable stack for synthetic data only. Confirm the loopback bindings with `docker compose ps` on the target Docker host.
