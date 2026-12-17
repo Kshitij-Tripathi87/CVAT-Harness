@@ -1,0 +1,146 @@
+# Local development only. CVAT subset adapted from cvat-ai/cvat v2.42.0.
+# See docs/CVAT-LICENSE. No production connection, host Docker socket or analytics.
+name: cvat-harness
+
+x-cvat: &cvat
+  image: cvat/server:v2.42.0
+  environment:
+    CVAT_POSTGRES_HOST: cvat_db
+    CVAT_POSTGRES_PASSWORD: ${CVAT_DB_PASSWORD:?Run python3 deploy/bootstrap.py}
+    CVAT_REDIS_INMEM_HOST: redis
+    CVAT_REDIS_ONDISK_HOST: kvrocks
+    CVAT_ANALYTICS: "0"
+    ALLOWED_HOSTS: "localhost,127.0.0.1,cvat-server"
+    NUMPROCS: "2"
+  depends_on:
+    cvat_db: {condition: service_healthy}
+    redis: {condition: service_healthy}
+    kvrocks: {condition: service_started}
+    opa: {condition: service_started}
+  volumes:
+    - cvat_data:/home/django/data
+    - cvat_keys:/home/django/keys
+    - cvat_logs:/home/django/logs
+  networks: [sandbox]
+
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.0-pg16
+    environment:
+      POSTGRES_DB: harness
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?Run python3 deploy/bootstrap.py}
+      PLANNER_PASSWORD: ${PLANNER_PASSWORD:?Run python3 deploy/bootstrap.py}
+    volumes:
+      - plans:/var/lib/postgresql/data
+      - ./deploy/init.sql:/docker-entrypoint-initdb.d/01-planner.sql:ro
+    networks: [control]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres", "-d", "harness"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  harness:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile
+      args: {VERSION: "${VERSION:-dev}"}
+    image: cvat-harness:${VERSION:-dev}
+    pull_policy: build
+    depends_on:
+      postgres: {condition: service_healthy}
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PLANNER_PASSWORD: ${PLANNER_PASSWORD:?Run python3 deploy/bootstrap.py}
+      HARNESS_TOKEN: ${HARNESS_TOKEN:?Run python3 deploy/bootstrap.py}
+      PROFILE_PATH: ${PROFILE_PATH:-profiles/synthetic.example.json}
+    volumes:
+      - ${DATA_ROOT:-./data}:/data:ro
+      - ${MODEL_ROOT:-./weights}:/weights:ro
+    networks: [control]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/v1/health', timeout=4)"]
+      interval: 5s
+      timeout: 6s
+      retries: 15
+
+  cvat_db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: root
+      POSTGRES_DB: cvat
+      POSTGRES_PASSWORD: ${CVAT_DB_PASSWORD:?Run python3 deploy/bootstrap.py}
+    volumes: [cvat_db:/var/lib/postgresql/data]
+    networks: [sandbox]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "root", "-d", "cvat"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7.2-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    networks: [sandbox]
+    volumes: [redis_data:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  kvrocks:
+    image: apache/kvrocks:2.12.1
+    init: true
+    networks: [sandbox]
+    volumes: [cache:/var/lib/kvrocks]
+
+  opa:
+    image: openpolicyagent/opa:0.63.0
+    networks: [sandbox]
+    command:
+      - run
+      - --server
+      - --log-level=error
+      - --set=services.cvat.url=http://cvat-server:8080
+      - --set=bundles.cvat.service=cvat
+      - --set=bundles.cvat.resource=/api/auth/rules
+      - --set=bundles.cvat.polling.min_delay_seconds=5
+      - --set=bundles.cvat.polling.max_delay_seconds=15
+
+  cvat-server:
+    <<: *cvat
+    command: init run server
+
+  cvat-worker:
+    <<: *cvat
+    command: run worker import export annotation chunks cleaning notifications
+    restart: on-failure:5
+    depends_on:
+      cvat-server: {condition: service_started}
+
+  cvat-ui:
+    image: cvat/ui:v2.42.0
+    networks: [sandbox]
+
+  local:
+    image: nginx:1.28-alpine
+    ports: ["127.0.0.1:8080:8080", "127.0.0.1:8000:8000"]
+    volumes: ["./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro"]
+    depends_on: [cvat-server, cvat-ui, harness]
+    networks: [sandbox, control]
+
+networks:
+  control: {internal: true}
+  sandbox: {internal: true}
+volumes:
+  plans: {}
+  cvat_db: {}
+  redis_data: {}
+  cache: {}
+  cvat_data: {}
+  cvat_logs: {}
+  cvat_keys: {}

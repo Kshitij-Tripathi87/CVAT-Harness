@@ -1,0 +1,14 @@
+[
+  {"frame":0, "width":32, "height":32,
+   "reference":[{"label":"A","xyxy":[0,0,1,1]}, {"label":"B","xyxy":[22,22,32,32]}],
+   "predictions":[{"label":"A","xyxy":[0,0,1,1],"score":1.0},
+                  {"label":"A","xyxy":[0,0,1,1],"score":0.8},
+                  {"label":"B","xyxy":[22,22,28,32],"score":0.9}]},
+  {"frame":1, "width":32, "height":32,
+   "reference":[{"label":"A","xyxy":[6,6,12,12]}],
+   "predictions":[{"label":"B","xyxy":[6,6,12,12],"score":0.99}]},
+  {"frame":2, "width":32, "height":32,
+   "reference":[{"label":"B","xyxy":[12,12,16,16]}],"predictions":[]},
+  {"frame":3, "width":32, "height":32,
+   "reference":[],"predictions":[{"label":"B","xyxy":[0,0,32,32],"score":0.5}]}
+]
