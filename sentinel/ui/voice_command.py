@@ -5,6 +5,12 @@ States: OFF -> ARMED -> LISTENING -> TRANSCRIBING -> INTERPRETING -> WORKING
 
 Safety rules encoded here (tested in tests/test_voice_command.py):
 - the wake word only opens the microphone; it never executes anything;
+- there is NO default wake phrase: the release chooses one (``wake_word``
+  starts empty and activation is refused until it is configured);
+- a wake trigger while the app is speaking, muted or locked is ignored;
+- ambient audio is never uploaded: only a command captured after activation
+  is sent, and pre-wake pre-roll is dropped if it cannot be separated;
+- a partial transcript never launches work: only a finalized one resolves;
 - a second wake word interrupts a spoken response and starts a new request;
 - "stop" ends listening immediately, discarding captured audio;
 - a resolved command is always shown for confirmation before work starts;
@@ -46,11 +52,14 @@ class ResolvedCommand:
 
 @dataclass
 class VoiceSession:
-    wake_word: str = "sentinel"
+    wake_word: str | None = None  # release choice; never a built-in default
     state: str = "ARMED"
     transcript: str = ""
     pending: ResolvedCommand | None = None
     last_result: str = ""
+    muted: bool = False
+    speaking: bool = False
+    needs_repeat: bool = False
     history: list[tuple[str, str]] = field(default_factory=list)
 
     def _to(self, state: str, event: str) -> None:
@@ -60,16 +69,52 @@ class VoiceSession:
         self.state = state
 
     # -- events ----------------------------------------------------------
-    def heard_wake_word(self) -> None:
-        """Wake word: open the mic, or interrupt speech and start over."""
+    def configure_wake_phrase(self, name: str) -> None:
+        """Set the release's wake phrase. A display-name change alone changes nothing else."""
+        if not name or not name.strip():
+            raise ValueError("wake phrase must be non-empty")
+        self.wake_word = name.strip()
+
+    def heard_wake_word(self, pre_roll_separable: bool = True) -> bool:
+        """Wake word: open the mic, or interrupt speech and start over.
+
+        Returns False (and does nothing) while muted or while the app is
+        speaking, so its own playback cannot re-trigger it. ``pre_roll_separable``
+        False means the pre-wake audio cannot be excluded; the pre-roll is
+        dropped and the user is asked to repeat after the cue.
+        """
+        if self.wake_word is None:
+            raise VoiceStateError("no wake phrase configured")
+        if self.muted or self.speaking:
+            return False
         if self.state == "ARMED":
             self._to("LISTENING", "wake")
         elif self.state in ("REVIEW", "VERIFIED", "FAILED", "CANCELLED"):
             self._to("LISTENING", "wake_again")
         elif self.state in ("LISTENING", "TRANSCRIBING", "INTERPRETING", "WORKING"):
             self._to("LISTENING", "wake_interrupt")
+        else:
+            return False
         self.transcript = ""
         self.pending = None
+        self.needs_repeat = not pre_roll_separable
+        return True
+
+    def set_speaking(self, speaking: bool) -> None:
+        """True while the app plays its own voice output."""
+        self.speaking = speaking
+
+    def mute(self) -> None:
+        """Mic mute or workstation lock: capture stops and buffered audio is discarded."""
+        self.muted = True
+        self.transcript = ""
+        self.pending = None
+        self.needs_repeat = False
+        if self.state in ("LISTENING", "TRANSCRIBING"):
+            self._to("ARMED", "muted")
+
+    def unmute(self) -> None:
+        self.muted = False
 
     def set_enabled(self, enabled: bool) -> None:
         """Voice can be switched off entirely; off means no capture at all."""
@@ -102,8 +147,8 @@ class VoiceSession:
         self._to("ARMED" if self.state != "OFF" else "OFF", "stop")
 
     def resolve(self, command: ResolvedCommand) -> None:
-        if self.state not in ("LISTENING", "TRANSCRIBING"):
-            raise VoiceStateError(f"cannot resolve in {self.state}")
+        if self.state != "TRANSCRIBING":
+            raise VoiceStateError(f"only a final transcript can resolve, not {self.state}")
         if not command.transcript:
             command.transcript = self.transcript
         self.pending = command
