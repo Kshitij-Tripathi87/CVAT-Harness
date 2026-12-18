@@ -39,6 +39,16 @@ class DatasetLicense(Contract):
         return self
 
 
+class FrameAssetRecord(Contract):
+    """One frame file in the immutable raw-data inventory."""
+
+    frame_idx: int = Field(ge=0)
+    asset_id: Name
+    relative_path: str = Field(min_length=1, max_length=512)
+    sha256: Digest
+    modality: Modality
+
+
 class AssetLicenseRecord(Contract):
     """Per-image/source license evidence for datasets with third-party assets."""
 
