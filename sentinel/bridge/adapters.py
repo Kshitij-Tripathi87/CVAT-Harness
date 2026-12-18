@@ -124,7 +124,10 @@ class OnlineAdapter(_BaseAdapter):
     """
 
     edition = "online"
-    _caps = {"organizations": True, "sso": False, "quality_control": True, "cloud_storage": True}
+    # Only the common task API is assumed here. Optional Online-plan features
+    # (quality reports, cloud storage and account permissions) stay unqualified
+    # until the live account preflight confirms them.
+    _caps = {"organizations": True, "sso": False, "quality_control": False, "cloud_storage": False}
 
 
 class EnterpriseAdapter(_BaseAdapter):
