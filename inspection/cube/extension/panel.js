@@ -1,5 +1,7 @@
 (()=>{
-  if(location.origin!=="https://app.cvat.ai" || location.pathname!=="/tasks/2845121/jobs/4840523" || document.querySelector("#cube-inspection"))return;
+  if(location.origin!=="https://app.cvat.ai" || location.pathname!=="/tasks/2845121/jobs/4840523")return;
+  const existing=document.querySelector("#cube-inspection");
+  if(existing){existing.hidden=false;return}
   const host=document.createElement("aside");
   host.id="cube-inspection";host.style.cssText="position:fixed;right:12px;top:52px;width:min(348px,94vw);z-index:2147483647";
   document.body.append(host);

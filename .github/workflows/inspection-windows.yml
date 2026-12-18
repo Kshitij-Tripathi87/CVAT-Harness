@@ -61,10 +61,4 @@ jobs:
           $remove = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -PassThru -Wait
           if ($remove.ExitCode -or (Test-Path "$dir/Companion.exe")) { throw "Uninstall failed" }
           (Get-FileHash $msi).Hash | Set-Content ./Output/SHA256.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: inspection-companion-unsigned-${{ github.sha }}
-          path: |
-            inspection/cube/windows/Output/*.msi
-            inspection/cube/windows/Output/SHA256.txt
-          if-no-files-found: error
+      # Release hold: keep exercising installation without distributing unsigned builds.

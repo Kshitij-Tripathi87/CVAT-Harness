@@ -1,12 +1,10 @@
 using System;
-using System.Diagnostics;
 using System.Drawing;
 using System.Threading;
 using System.Windows.Forms;
 
 internal static class Companion
 {
-    private const string Job = "https://app.cvat.ai/tasks/2845121/jobs/4840523";
     [STAThread]
     private static void Main()
     {
@@ -18,12 +16,12 @@ internal static class Companion
             using (var menu = new ContextMenuStrip())
             using (var icon = new NotifyIcon())
             {
-                menu.Items.Add("Open inspection job", null, (s, e) => OpenJob());
+                menu.Items.Add("Use the current CVAT job…", null, (s, e) => ShowLaunchInstructions());
                 menu.Items.Add("Exit", null, (s, e) => Application.ExitThread());
                 icon.Icon = SystemIcons.Application;
                 icon.Text = "CVAT Harness inspection";
                 icon.ContextMenuStrip = menu;
-                icon.DoubleClick += (s, e) => OpenJob();
+                icon.DoubleClick += (s, e) => ShowLaunchInstructions();
                 icon.Visible = true;
                 Application.Run();
                 icon.Visible = false;
@@ -31,10 +29,8 @@ internal static class Companion
         }
     }
 
-    private static void OpenJob()
+    private static void ShowLaunchInstructions()
     {
-        try { Process.Start(new ProcessStartInfo(Job) { UseShellExecute = true }); }
-        catch (System.ComponentModel.Win32Exception ex)
-        { MessageBox.Show(ex.Message, "Could not open CVAT"); }
+        MessageBox.Show("Focus your open CVAT job in the managed Chrome profile. Click the CVAT Harness extension or press Alt+J. Your administrator must enroll the extension first.", "Launch CVAT Harness");
     }
 }
