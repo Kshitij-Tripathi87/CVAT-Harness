@@ -1,7 +1,7 @@
 name: Harness verification
 on:
   push:
-    branches: ["main", "phase-*/**"]
+    branches: ["main", "phase-*/**", "feat/sentinel-harness"]
   pull_request:
     branches: [main, "phase-0/foundation", "phase-1/shadow-slice"]
     types: [opened, reopened, ready_for_review, synchronize]
