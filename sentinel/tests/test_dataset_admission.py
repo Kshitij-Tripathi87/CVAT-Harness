@@ -230,6 +230,10 @@ def test_per_asset_inventory_must_cover_every_raw_asset(tmp_path):
     manifest = per_asset_manifest(
         tmp_path, ("training", "evaluation", "commercial_use")
     )
-    (tmp_path / "asset-licenses.jsonl").write_text("", encoding="utf-8")
+    license_path = tmp_path / "asset-licenses.jsonl"
+    license_path.write_text("", encoding="utf-8")
+    manifest = manifest.model_copy(update={
+        "asset_license_inventory_sha256": hashlib.sha256(license_path.read_bytes()).hexdigest()
+    })
     with pytest.raises(DatasetAdmissionError, match="coverage mismatch"):
         verify_manifest_files(manifest, tmp_path, activity="training")
