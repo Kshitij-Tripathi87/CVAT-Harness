@@ -80,10 +80,10 @@ def split_command(args: argparse.Namespace) -> int:
         data = item.model_dump(mode="json")
         data["split"] = assignments[item.split_group]
         sequences.append(data)
-    revised = DatasetManifest.model_validate({
+    revised = DatasetManifest.model_validate_json(json.dumps({
         **manifest.model_dump(mode="json"),
         "sequences": sequences,
-    })
+    }))
     _write_manifest(output, revised)
     print(json.dumps({
         "status": "split_manifest_written",
