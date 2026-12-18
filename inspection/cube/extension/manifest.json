@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "CVAT Harness \u00b7 tabletop inspection",
+  "version": "1.0.0",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8913/*"
+  ],
+  "action": {
+    "default_title": "Review the printed cube"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://app.cvat.ai/tasks/2845121/jobs/4840523*"
+      ],
+      "js": [
+        "panel.js"
+      ]
+    }
+  ]
+}
