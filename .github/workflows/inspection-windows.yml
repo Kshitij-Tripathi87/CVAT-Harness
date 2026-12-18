@@ -1,0 +1,48 @@
+name: Build Windows inspection companion
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/sentinel-harness]
+    paths:
+      - 'inspection/cube/windows/**'
+      - 'inspection/cube/extension/**'
+      - '.github/workflows/inspection-windows.yml'
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: inspection/cube/windows
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile tray and package per-user installer
+        run: |
+          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Companion.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" companion.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Check install, tray process and uninstall
+        run: |
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs/CVATHarnessInspection'
+          $setup = Start-Process ./Output/CVAT-Harness-Inspection-Setup.exe -ArgumentList '/VERYSILENT','/NORESTART' -PassThru -Wait
+          if ($setup.ExitCode) { throw "Install failed" }
+          foreach ($path in @("$dir/Companion.exe","$dir/extension/manifest.json",([IO.Path]::Combine([Environment]::GetFolderPath('Startup'),'CVAT Harness Inspection.lnk')))) {
+            if (!(Test-Path $path)) { throw "Missing $path" }
+          }
+          $tray = Start-Process "$dir/Companion.exe" -PassThru
+          Start-Sleep -Seconds 2
+          if ($tray.HasExited) { throw "Tray exited early" }
+          Stop-Process -Id $tray.Id -Force
+          $tray.WaitForExit()
+          $remove = Start-Process "$dir/unins000.exe" -ArgumentList '/VERYSILENT','/NORESTART' -PassThru -Wait
+          if ($remove.ExitCode -or (Test-Path "$dir/Companion.exe")) { throw "Uninstall failed" }
+          (Get-FileHash ./Output/*.exe).Hash | Set-Content ./Output/SHA256.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: inspection-companion-unsigned-${{ github.sha }}
+          path: inspection/cube/windows/Output/
+          if-no-files-found: error
