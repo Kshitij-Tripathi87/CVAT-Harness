@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from pathlib import Path
 
-from sentinel.datasets.contracts import Activity, AssetLicenseRecord, DatasetManifest
+from sentinel.datasets.contracts import (
+    Activity,
+    AssetLicenseRecord,
+    DatasetManifest,
+    FrameAssetRecord,
+)
 
 
 class DatasetAdmissionError(RuntimeError):
@@ -73,6 +77,7 @@ def verify_manifest_files(
     data_root = Path(root).expanduser().resolve(strict=True)
     checked = 0
     frames = 0
+    expected_asset_ids: set[str] = set()
     for sequence in manifest.sequences:
         inventory = _safe_relative(data_root, sequence.frame_inventory)
         actual = sha256_file(inventory)
@@ -82,6 +87,37 @@ def verify_manifest_files(
             )
         checked += 1
         frames += sequence.frame_count
+        if manifest.requires_per_asset_license:
+            observed_frames: set[int] = set()
+            with inventory.open("r", encoding="utf-8") as source:
+                for line_number, line in enumerate(source, start=1):
+                    if not line.strip():
+                        continue
+                    try:
+                        item = FrameAssetRecord.model_validate_json(line)
+                    except ValueError as exc:
+                        raise DatasetAdmissionError(
+                            f"{sequence.sequence_id}: invalid frame inventory record at line {line_number}: {exc}"
+                        ) from exc
+                    if item.frame_idx >= sequence.frame_count:
+                        raise DatasetAdmissionError(
+                            f"{sequence.sequence_id}: frame index {item.frame_idx} is out of range"
+                        )
+                    if item.asset_id in expected_asset_ids:
+                        raise DatasetAdmissionError(f"duplicate asset ID in frame inventories: {item.asset_id}")
+                    expected_asset_ids.add(item.asset_id)
+                    observed_frames.add(item.frame_idx)
+                    asset_path = _safe_relative(data_root, item.relative_path)
+                    if sha256_file(asset_path) != item.sha256:
+                        raise DatasetAdmissionError(
+                            f"{sequence.sequence_id}: source asset SHA-256 mismatch for {item.asset_id}"
+                        )
+                    checked += 1
+            if observed_frames != set(range(sequence.frame_count)):
+                raise DatasetAdmissionError(
+                    f"{sequence.sequence_id}: frame inventory coverage mismatch "
+                    f"(expected {sequence.frame_count} frames, found {len(observed_frames)})"
+                )
         if sequence.annotations_file is not None:
             annotations = _safe_relative(data_root, sequence.annotations_file)
             if sha256_file(annotations) != sequence.annotations_sha256:
@@ -122,6 +158,12 @@ def verify_manifest_files(
                         f"asset {record.asset_id}: commercial use is not approved"
                     )
                 assets_checked += 1
+        if manifest.requires_per_asset_license and seen != expected_asset_ids:
+            missing = sorted(expected_asset_ids - seen)
+            extra = sorted(seen - expected_asset_ids)
+            raise DatasetAdmissionError(
+                f"per-asset license coverage mismatch: missing={missing[:10]}, extra={extra[:10]}"
+            )
         checked += 1
 
     return {
