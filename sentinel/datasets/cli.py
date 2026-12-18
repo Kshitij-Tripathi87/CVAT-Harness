@@ -23,8 +23,7 @@ from sentinel.datasets.splits import assign_sequence_splits, validate_split_reco
 
 
 def _read_manifest(path: Path) -> DatasetManifest:
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    return DatasetManifest.model_validate(payload)
+    return DatasetManifest.model_validate_json(path.read_text(encoding="utf-8"))
 
 
 def _write_manifest(path: Path, manifest: DatasetManifest) -> None:
