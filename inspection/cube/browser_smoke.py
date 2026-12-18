@@ -1,3 +1,4 @@
+import base64
 import json
 import os
 import sys
@@ -16,6 +17,7 @@ parser = argparse.ArgumentParser(
 parser.add_argument("frames")
 parser.add_argument("movie")
 parser.add_argument("chromium")
+parser.add_argument("--command-wav", help="Browser fake microphone WAV saying track the cube")
 args = parser.parse_args()
 root = Path(__file__).resolve().parent
 token = secrets.token_urlsafe(32)
@@ -34,9 +36,13 @@ with tempfile.TemporaryDirectory() as tmp:
                 break
             frames.append(cv2.imencode(".jpg", im)[1].tobytes())
         with sync_playwright() as pw:
-            b = pw.chromium.launch(executable_path=args.chromium, args=["--no-sandbox"])
+            flags = ["--no-sandbox", "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"]
+            if args.command_wav:
+                flags.append("--use-file-for-fake-audio-capture=" + str(Path(args.command_wav).resolve()))
+            b = pw.chromium.launch(executable_path=args.chromium, args=flags)
             page = b.new_page(viewport={"width": 1280, "height": 900})
             methods = []
+            received = []
 
             def route(r):
                 methods.append(r.request.method)
@@ -46,17 +52,20 @@ with tempfile.TemporaryDirectory() as tmp:
                         content_type="image/jpeg",
                     )
                 else:
-                    r.fulfill(body="<html>Job fixture</html>", content_type="text/html")
+                    r.fulfill(body='<canvas id="cvat_canvas_background" width="640" height="480"></canvas><div class="cvat-player-frame-selector"><input value="0"></div>', content_type="text/html")
 
             page.route("**/*", route)
 
             def bridge(payload):
+                speech = payload["type"] == "speech"
+                if not speech:
+                    received.append(payload["frame"]["index"])
                 req = Request(
-                    "http://localhost:8913/frame",
-                    data=json.dumps(payload["frame"]).encode(),
+                    "http://localhost:8913/" + ("speech" if speech else "frame"),
+                    data=base64.b64decode(payload["wav"]) if speech else json.dumps(payload["frame"]).encode(),
                     headers={
                         "Authorization": "Bearer " + payload["token"],
-                        "Content-Type": "application/json",
+                        "Content-Type": "audio/wav" if speech else "application/json",
                     },
                 )
                 with urlopen(req) as r:
@@ -71,7 +80,7 @@ with tempfile.TemporaryDirectory() as tmp:
             page.wait_for_function(
                 """()=>{let c=document.querySelector('aside').shadowRoot.querySelector('canvas');return c.getContext('2d').getImageData(100,100,1,1).data[3]===255}"""
             )
-            canvas = page.locator("canvas").bounding_box()
+            canvas = page.locator("aside canvas").bounding_box()
 
             def move(x, y):
                 page.mouse.move(
@@ -85,9 +94,39 @@ with tempfile.TemporaryDirectory() as tmp:
             page.mouse.up()
             page.locator("#token").fill(token)
             page.locator("#cmd").fill("track the cube")
+            page.keyboard.press("Control+Alt+j")
+            assert not page.locator("aside").is_visible()
+            page.keyboard.press("Control+Alt+j")
+            page.evaluate("""() => {
+                const root=document.querySelector("aside").shadowRoot;
+                const background=document.querySelector("#cvat_canvas_background");
+                background.getContext("2d").drawImage(root.querySelector("canvas"),0,0);
+                const progress=root.querySelector("progress");
+                const observer=new MutationObserver(()=>{
+                    if(progress.value===7){root.querySelector("#stop").click();observer.disconnect()}
+                });
+                observer.observe(progress,{attributes:true});
+            }""")
+            page.locator("#run").click()
+            page.get_by_text("Stopped after 7/16", exact=False).wait_for()
+            assert received == list(range(7))
+            if args.command_wav:
+                page.locator("#cmd").fill("")
+                page.keyboard.down("Control")
+                page.keyboard.down("Alt")
+                page.keyboard.down("k")
+                page.get_by_role("button",name="Stop recording").wait_for()
+                page.wait_for_timeout(1800)
+                page.keyboard.up("k")
+                page.keyboard.up("Alt")
+                page.keyboard.up("Control")
+                page.get_by_text("Review the transcript",exact=False).wait_for(timeout=15000)
+                assert page.locator("#cmd").input_value()=="track the cube"
             page.locator("#run").click()
             page.get_by_text("16/16 suggestions", exact=False).wait_for(timeout=20000)
             print(page.locator("[role=status]").inner_text(), set(methods))
+            assert received == list(range(16))
+            page.wait_for_function("""()=>document.querySelector('#cvat_canvas_background + canvas[aria-hidden="true"]')!==null""")
             assert set(methods) == {"GET"}
             b.close()
     finally:

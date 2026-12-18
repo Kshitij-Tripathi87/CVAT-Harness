@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "CVAT Harness \u00b7 tabletop inspection",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "permissions": [
     "activeTab",
     "scripting"

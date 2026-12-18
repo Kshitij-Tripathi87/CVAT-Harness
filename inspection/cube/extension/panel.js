@@ -1,16 +1,78 @@
 (()=>{
   if(location.origin!=="https://app.cvat.ai" || location.pathname!=="/tasks/2845121/jobs/4840523" || document.querySelector("#cube-inspection"))return;
   const host=document.createElement("aside");
-  host.id="cube-inspection";host.style.cssText="position:fixed;right:8px;bottom:8px;width:min(540px,90vw);z-index:2147483647";
+  host.id="cube-inspection";host.style.cssText="position:fixed;right:12px;top:52px;width:min(348px,94vw);z-index:2147483647";
   document.body.append(host);
   const root=host.attachShadow({mode:"closed"});
-  root.innerHTML=`<style>section{background:white;color:#161616;padding:12px;border:1px solid #777;font:14px system-ui}canvas{width:100%;touch-action:none}input{max-width:12em}</style><section><button id="close">Close</button> <b>Printed cube inspection</b><p>Draw one box on the first frame. Enter “track the cube” to run or resume.</p><canvas width="640" height="480"></canvas><label>Command <input id="cmd"></label> <label>Worker token <input type="password" id="token"></label> <button id="mic">Record command</button> <button id="run" disabled>Run / resume</button><label id="review" hidden>Review frame <input id="slide" type="range" min="0" max="15" value="0"><output></output></label><p role="status"></p></section>`;
+  root.innerHTML=`<style>
+    :host{color-scheme:dark}section{background:#17212a;color:#eff3f5;padding:12px;border:1px solid #506371;border-radius:9px;font:13px system-ui;max-height:80vh;overflow:auto}
+    header,.actions{display:flex;align-items:center;justify-content:space-between;gap:6px}
+    canvas{width:100%;display:block;touch-action:none;cursor:crosshair}input,button{font:inherit}
+    button,input{border:1px solid #5b6f7b;border-radius:4px;background:#24323e;color:inherit;padding:5px}
+    button:disabled{opacity:.55}label{display:block;margin:6px 0}#cmd{width:62%}progress{width:100%;accent-color:#67ceaa}
+    [role=status]{min-height:1.3em;margin:6px 0 0}
+  </style><section><header><b>Cube inspection</b><button id="close" title="Hide (Ctrl+Alt+J)">Hide</button></header>
+  <p>Frame 0 · Draw a box around the printed cube.</p><canvas width="640" height="480"></canvas>
+  <label>Command <input id="cmd" placeholder="Track the cube"></label><label>Worker token <input type="password" autocomplete="off" id="token"></label>
+  <div class="actions"><button id="mic">Record command</button><button id="run" disabled>Run / resume</button><button id="stop" disabled>Stop</button></div>
+  <progress max="16" value="0" aria-label="Frames inspected"></progress><label id="review" hidden>Review frame <input id="slide" type="range" min="0" max="15" value="0"><output></output></label><p role="status" aria-live="polite"></p></section>`;
   const el=s=>root.querySelector(s), canvas=el("canvas"),ctx=canvas.getContext("2d");
   const path=location.pathname, controller=new AbortController(), say=s=>el("[role=status]").textContent=s;
   let seed, start, busy=false, first;
-  function close(){controller.abort();clearInterval(timer);first?.close();host.remove()}
-  const timer=setInterval(()=>{if(location.pathname!==path)close()},200);
-  el("#close").onclick=close;
+  let stopping=false, reviewed=[], scores;
+  const outline=document.createElement("canvas");
+  outline.width=640;outline.height=480;outline.setAttribute("aria-hidden","true");
+  let overlayKey="", priorImage=null;
+  const probe=document.createElement("canvas");probe.width=32;probe.height=24;
+  const small=probe.getContext("2d",{willReadFrequently:true});
+  function syncOverlay(){
+    const bg=document.querySelector("#cvat_canvas_background");
+    const input=document.querySelector(".cvat-player-frame-selector input");
+    const frame=input && /^\d+$/.test(input.value) ? Number(input.value) : -1;
+    const item=reviewed[frame];
+    if(host.hidden||!(bg instanceof HTMLCanvasElement)||bg.width!==640||bg.height!==480||!item?.box||document.activeElement===input){
+      outline.remove();return;
+    }
+    // Match the page raster to the inspected pixels before showing the proposal.
+    small.drawImage(bg,0,0,32,24);
+    let observed;
+    try{observed=small.getImageData(0,0,32,24).data}catch{outline.remove();return}
+    let diff=0;for(let i=0;i<observed.length;i+=4)diff+=Math.abs(observed[i]-item.sample[i]);
+    if(diff/(32*24)>2){outline.remove();return}
+    const style=getComputedStyle(bg);
+    outline.style.cssText="position:absolute;pointer-events:none;z-index:2;background:transparent";
+    for(const prop of ["left","top","width","height","transform","transformOrigin","visibility","display"])outline.style[prop]=style[prop];
+    if(outline.parentElement!==bg.parentElement)bg.after(outline);
+    const key=frame+"/"+item.box.join(",");
+    if(key!==overlayKey||priorImage!==bg){
+      const pen=outline.getContext("2d"),[x,y,r,b]=item.box;pen.clearRect(0,0,640,480);
+      pen.strokeStyle="#39ebaf";pen.lineWidth=2;pen.strokeRect(x,y,r-x,b-y);
+      pen.fillStyle="#16252b";pen.fillRect(x,y-17,42,17);pen.fillStyle="#fff";pen.font="12px system-ui";pen.fillText("cube",x+4,y-4);
+      overlayKey=key;priorImage=bg;
+    }
+  }
+  function toggle(){host.hidden=!host.hidden;if(host.hidden)outline.remove()}
+  let held=false, keyCapture=false, lastRight=0;
+  function hotkey(e){
+    if(!e.ctrlKey||!e.altKey||e.repeat)return;
+    if(e.code==="KeyJ"){e.preventDefault();toggle()}
+    if(e.code==="KeyK"&&!busy&&!mic.disabled&&rec?.state!=="recording"){e.preventDefault();host.hidden=false;held=true;keyCapture=true;mic.click()}
+  }
+  document.addEventListener("keydown",hotkey,{signal:controller.signal});
+  function release(){
+    held=false;
+    if(keyCapture&&rec?.state==="recording")rec.stop();
+  }
+  document.addEventListener("keyup",e=>{if(e.code==="KeyK")release()},{signal:controller.signal});
+  window.addEventListener("blur",release,{signal:controller.signal});
+  document.addEventListener("pointerdown",e=>{
+    if(e.button!==2||!e.target.closest?.("#cvat_canvas_wrapper"))return;
+    const now=performance.now();if(lastRight&&now-lastRight<400){toggle();lastRight=0}else lastRight=now;
+  },{signal:controller.signal});
+  el("#stop").onclick=()=>{stopping=true;el("#stop").disabled=true;say("Stopping at frame boundary…")};
+  function close(){controller.abort();outline.remove();clearInterval(timer);first?.close();host.remove()}
+  const timer=setInterval(()=>{if(location.pathname!==path)close();else syncOverlay()},150);
+  el("#close").onclick=toggle;
   async function image(i){
     if(location.pathname!==path)throw Error("Job changed");
     const r=await fetch("/api/tasks/2845121/data?type=frame&quality=original&number="+i,
@@ -30,7 +92,7 @@
   canvas.onpointerdown=e=>{if(!busy&&first&&e.button===0){start=point(e);canvas.setPointerCapture(e.pointerId);draw(first)}};
   canvas.onpointermove=e=>{if(start)draw(first,rect(point(e)))};
   canvas.onpointercancel=()=>{start=null;if(first)draw(first,seed)};
-  canvas.onpointerup=e=>{if(!start)return;seed=rect(point(e));start=null;draw(first,seed);sessionStorage.setItem(key,JSON.stringify(seed));el("#run").disabled=false};
+  canvas.onpointerup=e=>{if(!start)return;reviewed=[];scores=null;el("progress").value=0;el("#review").hidden=true;seed=rect(point(e));start=null;draw(first,seed);sessionStorage.setItem(key,JSON.stringify(seed));el("#run").disabled=false};
   async function wavFromRecording(blob) {
   const context = new AudioContext();
   try {
@@ -68,12 +130,13 @@
       mic.disabled=true;
       stream=await navigator.mediaDevices.getUserMedia({audio:true});
       if(controller.signal.aborted){stream.getTracks().forEach(t=>t.stop());return}
+      if(keyCapture&&!held){stream.getTracks().forEach(t=>t.stop());keyCapture=false;mic.disabled=false;return}
       rec=new MediaRecorder(stream);
       const parts=[];
       const stop=setTimeout(()=>{if(rec.state==="recording")rec.stop()},8000);
       rec.ondataavailable=e=>parts.push(e.data);
       rec.onstop=async()=>{
-        clearTimeout(stop);stream.getTracks().forEach(t=>t.stop());mic.disabled=true;
+        keyCapture=false;clearTimeout(stop);stream.getTracks().forEach(t=>t.stop());mic.disabled=true;
         try{
           if(controller.signal.aborted)return;
           const wav=new Uint8Array(await wavFromRecording(new Blob(parts,{type:rec.mimeType})));
@@ -84,31 +147,38 @@
         }catch(e){say(e.message)}finally{mic.textContent="Record command";mic.disabled=false}
       };
       rec.start();mic.textContent="Stop recording";mic.disabled=false;
-    }catch(e){stream?.getTracks().forEach(t=>t.stop());say(e.message);mic.disabled=false}
+    }catch(e){keyCapture=false;stream?.getTracks().forEach(t=>t.stop());say(e.message);mic.disabled=false}
   };
   el("#run").onclick=async()=>{
-    if(busy||!seed)return;
-    busy=true;el("#run").disabled=true;
+    if(busy||!seed||rec?.state==="recording"||mic.disabled)return;
+    busy=true;stopping=false;el("#stop").disabled=false;el("#run").disabled=true;mic.disabled=true;
     try{
       const command=el("#cmd").value,token=el("#token").value;
       if(command.trim().toLowerCase().replace(/\.$/,"")!=="track the cube")throw Error("Supported command: track the cube");
-      let visible=0,scores;const reviewed=[];el("#review").hidden=true;
-      for(let i=0;i<16;i++){
+      if(!token)throw Error("Enter the worker token first");
+      el("#review").hidden=true;
+      for(let i=reviewed.length;i<16;i++){
+        if(stopping)break;
         const blob=await image(i), pic=await createImageBitmap(blob);
         try{
           const data=await new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(f.result.split(",")[1]);f.onerror=rej;f.readAsDataURL(blob)});
-          if(controller.signal.aborted) return;
+          if(controller.signal.aborted || location.pathname!==path) return;
+          if(stopping)break;
           const out=await chrome.runtime.sendMessage({type:"inspect",token,frame:{job:"2845121/4840523",command,seed,index:i,image:data}});
           if(!out||out.error)throw Error(out?.error||"Worker unavailable");
-          draw(pic,out.box);reviewed.push({blob,box:out.box});if(out.box)visible++;if(out.scores)scores=out.scores;
+          const thumb=document.createElement("canvas");thumb.width=32;thumb.height=24;
+          const small=thumb.getContext("2d");small.drawImage(pic,0,0,32,24);
+          draw(pic,out.box);reviewed.push({blob,box:out.box,sample:small.getImageData(0,0,32,24).data});el("progress").value=reviewed.length;if(out.scores)scores=out.scores;
           say("Frame "+i+" · "+out.state);
         }finally{pic.close()}
       }
+      if(reviewed.length<16){say("Stopped after "+reviewed.length+"/16 frames. Run / resume continues this selection.");return}
+      const visible=reviewed.filter(item=>item.box).length;
       say(visible+"/16 suggestions · Mean box IoU "+scores.mean_box_iou.toFixed(3)+" on "+scores.scored_frames+" reference frames · "+scores.at_50+" at IoU ≥ 0.5. No annotations saved.");
       el("#review").hidden=false;
       const slide=el("#slide");slide.value=15;el("output").value="15";
       slide.oninput=async()=>{const i=Number(slide.value);const item=reviewed[i];const pic=await createImageBitmap(item.blob);
         if(Number(slide.value)===i && !busy){draw(pic,item.box);el("output").value=i}pic.close()};
-    }catch(e){say(e.message)}finally{busy=false;el("#run").disabled=false}
+    }catch(e){say(e.message)}finally{busy=false;mic.disabled=false;el("#stop").disabled=true;el("#run").disabled=false}
   }
 })();
