@@ -26,7 +26,7 @@ def approved_license(*activities):
 
 
 def sequence(sequence_id, group, split, root, annotations=False):
-    inventory_bytes = f"{sequence_id}\\n".encode()
+    inventory_bytes = f"{sequence_id}\n".encode()
     inventory_path = root / f"{sequence_id}.frames.txt"
     inventory_path.write_bytes(inventory_bytes)
     annotation_path = None
