@@ -81,6 +81,25 @@ python -m sentinel.datasets validate C:/datasets/FLIR/manifest.split.json --root
 
 For commercial training or evaluation, add `--commercial`; the license record must explicitly include `commercial_use`. Keep the dataset, inventories, split manifest, checkpoints and detailed predictions outside the checkout. Commit only code, schemas, license/manifest templates with no private paths, and non-sensitive aggregate scorecards. The CLI validates file inventory digests, not the semantic correctness of the annotations or the dataset publisher's ownership of third-party imagery.
 
+For a source whose images have separate licenses (for example, an Open Images subset), set `requires_per_asset_license: true` and provide an `asset_license_inventory` JSONL file with its SHA-256. The sequence's `frame_inventory` is then JSONL too. Each line identifies one raw file; multiple modalities can share a frame index but use distinct `asset_id` values.
+
+Frame inventory example:
+
+```json
+{"frame_idx":0,"asset_id":"image-0001-rgb","relative_path":"images/0001.jpg","sha256":"<64-hex-file-digest>","modality":"rgb"}
+{"frame_idx":1,"asset_id":"image-0002-rgb","relative_path":"images/0002.jpg","sha256":"<64-hex-file-digest>","modality":"rgb"}
+```
+
+Per-asset license inventory example:
+
+```json
+{"asset_id":"image-0001-rgb","source_url":"https://source.example/item/0001","license_name":"CC BY 2.0","license_url":"https://creativecommons.org/licenses/by/2.0/","attribution":"Creator name / source title","status":"approved","permitted_activities":["training","evaluation"],"reviewed_by":"reviewer-id","reviewed_on":"2026-12-18"}
+{"asset_id":"image-0002-rgb","source_url":"https://source.example/item/0002","license_name":"CC BY 2.0","license_url":"https://creativecommons.org/licenses/by/2.0/","attribution":"Creator name / source title","status":"approved","permitted_activities":["training","evaluation"],"reviewed_by":"reviewer-id","reviewed_on":"2026-12-18"}
+```
+
+The CLI requires exact coverage: every asset in the raw frame inventory must have one approved license record, with no orphan license records. It verifies raw file hashes and checks the requested activity against every individual record. Do not put placeholder reviewers, fabricated attribution, or guessed license permissions into these records.
+
+
 1. **Establish executable baselines first.** Run the current Sentinel pipeline only as a deterministic contract/fixture baseline. `BlobDetector` and `VirtualSam` are stand-ins, not learned detection or SAM segmentation.
 2. **Add real providers behind stable interfaces.** Evaluate exact checkpoints, code versions, weight digests, preprocessing, runtime and licenses. Do not select models by name or benchmark headline alone.
 3. **Train by task and modality.** Keep RGB detection/segmentation, thermal detection/segmentation, video tracking and LiDAR 3D detection/segmentation as distinct experiments. Fuse sensors only where the dataset has true synchronization/calibration and the evaluation supports it.
