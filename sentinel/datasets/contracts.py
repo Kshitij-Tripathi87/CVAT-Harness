@@ -39,6 +39,27 @@ class DatasetLicense(Contract):
         return self
 
 
+class AssetLicenseRecord(Contract):
+    """Per-image/source license evidence for datasets with third-party assets."""
+
+    asset_id: Name
+    source_url: str = Field(min_length=8, max_length=2048)
+    license_name: str = Field(min_length=1, max_length=160)
+    license_url: str = Field(min_length=8, max_length=2048)
+    attribution: str = Field(min_length=1, max_length=512)
+    status: Literal["unreviewed", "approved", "denied"] = "unreviewed"
+    permitted_activities: list[Activity] = Field(default_factory=list)
+    reviewed_by: str | None = Field(default=None, max_length=128)
+    reviewed_on: date | None = None
+
+    @model_validator(mode="after")
+    def asset_review_evidence(self):
+        if self.status == "approved":
+            if self.reviewed_by is None or self.reviewed_on is None or not self.permitted_activities:
+                raise ValueError("approved asset license requires reviewer, date and permitted activities")
+        return self
+
+
 class SequenceRecord(Contract):
     """A source-grouped sequence; frames from one group must not cross splits."""
 
@@ -70,6 +91,9 @@ class DatasetManifest(Contract):
     retrieved_on: date
     license: DatasetLicense
     sequences: list[SequenceRecord] = Field(min_length=1)
+    requires_per_asset_license: bool = False
+    asset_license_inventory: str | None = Field(default=None, max_length=512)
+    asset_license_inventory_sha256: Digest | None = None
 
     @model_validator(mode="after")
     def unique_sequences_and_group_splits(self):
@@ -82,4 +106,8 @@ class DatasetManifest(Contract):
         leaked = sorted(group for group, splits in group_splits.items() if len(splits) > 1)
         if leaked:
             raise ValueError(f"split_group leakage across train/calibration/test: {leaked}")
+        if (self.asset_license_inventory is None) != (self.asset_license_inventory_sha256 is None):
+            raise ValueError("asset license inventory path and SHA-256 must be supplied together")
+        if self.requires_per_asset_license and self.asset_license_inventory is None:
+            raise ValueError("dataset requires a per-asset license inventory")
         return self
