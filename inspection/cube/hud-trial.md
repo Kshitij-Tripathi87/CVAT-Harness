@@ -1,5 +1,8 @@
 # Printed cube HUD trial (MSI 0.2.0)
 
+> **Release hold — MSI 0.2.0.** A Windows 11 user reported a security warning. The alert type and cause are under investigation. Pause installation and distribution. Preserve any Defender quarantine and keep endpoint protections enabled. The unsigned package passed installer lifecycle checks. Enterprise acceptance requires resolution of the alert, a reviewed and timestamp-signed companion and MSI, managed extension enrollment, and a successful standard-user test under the organization's enforced endpoint policies.
+
+
 Install the per-user MSI. In the disposable browser profile, enroll the extension from `%LOCALAPPDATA%\Programs\CVATHarnessInspection\extension` with your approved browser policy or reload the existing unpacked extension after upgrade. Open the [cube job](https://app.cvat.ai/tasks/2845121/jobs/4840523). The current bridge expects the authenticated cube worker on loopback port 8913. See the [worker startup and tunnel instructions](README.md).
 
 Draw on the first frame inside the top-right HUD. Enter the worker token, type “track the cube” or hold Ctrl+Alt+K to record and release to transcribe. Review the command and select Run / resume. Stop allows an already dispatched frame to finish. In the same panel Resume continues the remaining suffix. Reloading the tab requires re-entering the token and command; the stored selection allows the worker to replay journaled results. Ctrl+Alt+J toggles the HUD. The review slider browses predictions independently of the CVAT player. A transparent outline follows the CVAT background canvas when the displayed frame has a result and passes a thumbnail similarity check.
