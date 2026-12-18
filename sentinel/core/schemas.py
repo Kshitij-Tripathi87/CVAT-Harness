@@ -30,7 +30,7 @@ class Contract(BaseModel):
 
 class CvatTarget(Contract):
     edition: Edition
-    # Loopback by default; an on-prem server address is allowed only over TLS.
+    # HTTPS is required for hosted/on-prem servers; HTTP is allowed only for local loopback development.
     server_url: str = Field(
         pattern=r"^(https?://(127\.0\.0\.1|localhost|\[::1\])(:\d{1,5})?|https://[A-Za-z0-9]([A-Za-z0-9.-]{0,252}[A-Za-z0-9])?(:\d{1,5})?)$"
     )
