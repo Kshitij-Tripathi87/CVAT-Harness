@@ -13,7 +13,8 @@ import os
 import tempfile
 from pathlib import Path
 
-from sentinel.datasets.admission import (\n    DatasetAdmissionError,
+from sentinel.datasets.admission import (
+    DatasetAdmissionError,
     require_activity,
     require_external_root,
     verify_manifest_files,
