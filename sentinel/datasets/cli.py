@@ -13,7 +13,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from sentinel.datasets.admission import (
+from sentinel.datasets.admission import (\n    DatasetAdmissionError,
     require_activity,
     require_external_root,
     verify_manifest_files,
@@ -126,7 +126,7 @@ def main() -> int:
     args = parser.parse_args()
     try:
         return args.handler(args)
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (DatasetAdmissionError, OSError, ValueError, json.JSONDecodeError) as exc:
         parser.error(str(exc))
     return 2
 
