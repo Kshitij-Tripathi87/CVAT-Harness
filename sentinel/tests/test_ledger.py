@@ -42,9 +42,27 @@ def test_rollback_returns_server_ids(ledger):
     ledger.stage("s1", prop("o2", frame=1))
     ledger.set_state("o1", "s1", "written", [501])
     ledger.set_state("o2", "s1", "written", [502])
-    assert ledger.rollback("s1") == [501, 502]
-    assert ledger.rollback("s1") == []  # idempotent
+    rows = ledger.undo_eligible("s1")
+    assert [r["server_shape_ids"] for r in rows] == [[501], [502]]
+    for row in rows:
+        ledger.set_state(row["object_id"], "s1", "rolled_back")
+    assert ledger.undo_eligible("s1") == []
     assert all(r["state"] == "rolled_back" for r in ledger.rows("s1"))
+
+
+def test_approval_is_bound_to_content(tmp_path):
+    ledger = Ledger(tmp_path / "l.db")
+    item = {"object_id": "o1", "frame_idx": 0, "label_id": 1, "bbox_xyxy": [1, 1, 5, 5]}
+    ledger.stage("s1", item)
+    bound = ledger.approve("o1", "s1")
+    assert ledger.approval("o1", "s1") == {"payload_digest": bound}
+    with pytest.raises(ValueError):  # cannot approve twice
+        ledger.approve("o1", "s1")
+    ledger.stage("s1", {**item, "object_id": "o2"})
+    with pytest.raises(ValueError):  # only staged proposals can be approved
+        ledger.set_state("o2", "s1", "rejected")
+        ledger.approve("o2", "s1")
+    ledger.close()
 
 
 def test_bad_state_rejected(ledger):

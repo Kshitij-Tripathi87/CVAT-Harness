@@ -18,13 +18,13 @@ def env(tmp_path):
     ledger.close()
 
 
-def item(oid="o1", frame=0):
-    return {"object_id": oid, "frame_idx": frame, "label_id": 1, "bbox_xyxy": [1, 1, 5, 5]}
+def item(oid="o1", frame=0, label=1, box=(1, 1, 5, 5)):
+    return {"object_id": oid, "frame_idx": frame, "label_id": label, "bbox_xyxy": list(box)}
 
 
-def approve(ledger, oid="o1"):
-    ledger.stage("s1", {"object_id": oid, "frame_idx": 0})
-    ledger.set_state(oid, "s1", "approved")
+def approve(svc, ledger, oid="o1", staged=None):
+    ledger.stage("s1", staged or {"object_id": oid, "frame_idx": 0, "label_id": 1, "bbox_xyxy": [1, 1, 5, 5]})
+    return svc.approve(oid)
 
 
 def test_commit_requires_approval(env):
@@ -35,7 +35,7 @@ def test_commit_requires_approval(env):
 
 def test_commit_writes_readback_and_reconciles(env):
     _, ledger, svc, task = env
-    approve(ledger)
+    approve(svc, ledger)
     r = svc.commit([item()], {})
     assert r.reconciled and r.written == 1
     assert len(task.shapes) == 1
@@ -43,9 +43,50 @@ def test_commit_writes_readback_and_reconciles(env):
     assert kinds == ["mutation.intent", "mutation.readback"]  # intent journaled first
 
 
+# Priority 1: approval bound to exact content -------------------------------
+@pytest.mark.parametrize(
+    "change",
+    [{"bbox_xyxy": [2, 2, 6, 6]}, {"label_id": 2}, {"frame_idx": 1}, {"attributes": [{"name": "occluded", "value": "true"}]}],
+)
+def test_content_change_after_approval_invalidates_it(env, change):
+    _, ledger, svc, task = env
+    approve(svc, ledger)
+    r = svc.commit([{**item(), **change}], {})
+    assert not r.reconciled and "changed after approval" in r.reason
+    assert task.shapes == []
+
+
+# Priority 2: readback compares content, not just ids -----------------------
+def test_wrong_geometry_cannot_be_verified(env):
+    _, ledger, svc, task = env
+    approve(svc, ledger)
+
+    def shifted(shapes):
+        task.update_annotations({"shapes": [{**s, "points": [p + 3 for p in s["points"]]} for s in shapes]})
+        return [s["id"] for s in task.shapes]
+
+    svc.adapter.write_shapes = shifted
+    r = svc.commit([item()], {})
+    assert not r.reconciled and "mismatch" in r.reason
+    assert ledger.rows("s1", "unreconciled")
+
+
+def test_wrong_label_or_frame_cannot_be_verified(env):
+    _, ledger, svc, task = env
+    approve(svc, ledger)
+
+    def relabel(shapes):
+        task.update_annotations({"shapes": [{**s, "label_id": 2, "frame": 3} for s in shapes]})
+        return [s["id"] for s in task.shapes]
+
+    svc.adapter.write_shapes = relabel
+    assert not svc.commit([item()], {}).reconciled
+
+
+# Priority 3: uncertain outcomes are persisted and block retries -----------
 def test_write_failure_blocks_further_writes(env):
     adapter, ledger, svc, task = env
-    approve(ledger)
+    approve(svc, ledger)
 
     def boom(shapes):
         raise TimeoutError("connection reset after send")
@@ -58,10 +99,75 @@ def test_write_failure_blocks_further_writes(env):
     assert not r2.reconciled and "reconcile first" in r2.reason
 
 
+def test_no_ids_is_unreconciled_not_success(env):
+    _, ledger, svc, _ = env
+    approve(svc, ledger)
+    svc.adapter.write_shapes = lambda shapes: []
+    r = svc.commit([item()], {})
+    assert not r.reconciled and "no ids" in r.reason
+    assert ledger.rows("s1", "unreconciled") and not ledger.can_write("s1")
+
+
+def test_partial_ids_are_unreconciled(env):
+    _, ledger, svc, _ = env
+    approve(svc, ledger, "o1")
+    ledger.stage("s1", {"object_id": "o2", "frame_idx": 0, "label_id": 1, "bbox_xyxy": [6, 6, 9, 9]})
+    svc.approve("o2")
+    svc.adapter.write_shapes = lambda shapes: [777]
+    r = svc.commit([item(), item("o2", box=(6, 6, 9, 9))], {})
+    assert not r.reconciled and "1 ids for 2 shapes" in r.reason
+    assert len(ledger.rows("s1", "unreconciled")) == 2
+
+
+def test_readback_failure_after_write_is_unreconciled(env):
+    _, ledger, svc, _ = env
+    approve(svc, ledger)
+    real = svc.adapter.read_annotations
+    svc.adapter.read_annotations = lambda: (_ for _ in ()).throw(ConnectionError("dropped"))
+    r = svc.commit([item()], {})
+    assert not r.reconciled and "readback unavailable" in r.reason
+    row = ledger.rows("s1", "unreconciled")[0]
+    assert row["server_shape_ids"]  # ids kept so a human can reconcile, never re-write
+    svc.adapter.read_annotations = real
+
+
+# Priority 4: conflict-aware undo ------------------------------------------
 def test_undo_deletes_only_written_shapes(env):
     _, ledger, svc, task = env
-    approve(ledger)
+    approve(svc, ledger)
     svc.commit([item()], {})
-    assert svc.undo() == 1
+    result = svc.undo()
+    assert result.deleted and not result.unresolved
     assert task.shapes == []
-    assert svc.undo() == 0  # idempotent
+    assert svc.undo().deleted == []  # idempotent
+
+
+def test_undo_preserves_human_edits(env):
+    _, ledger, svc, task = env
+    approve(svc, ledger)
+    svc.commit([item()], {})
+    task.shapes[0]["points"] = [0, 0, 9, 9, 9, 0]  # a human edited it afterwards
+    result = svc.undo()
+    assert result.preserved == [task.shapes[0]["id"]] and result.unresolved
+    assert len(task.shapes) == 1  # human work survives
+    assert ledger.rows("s1", "conflict") and not ledger.can_write("s1")
+
+
+def test_undo_reports_unverified_deletion_as_conflict(env):
+    _, ledger, svc, task = env
+    approve(svc, ledger)
+    svc.commit([item()], {})
+    svc.adapter.delete_shapes = lambda ids: None  # server silently ignores it
+    result = svc.undo()
+    assert result.unresolved and not result.deleted
+    assert ledger.rows("s1", "conflict")
+
+
+def test_human_can_resolve_a_conflict(env):
+    _, ledger, svc, task = env
+    approve(svc, ledger)
+    svc.commit([item()], {})
+    task.shapes[0]["points"] = [0, 0, 9, 9, 9, 0]
+    svc.undo()
+    svc.resolve_conflict("o1", "reconciled")
+    assert ledger.can_write("s1")

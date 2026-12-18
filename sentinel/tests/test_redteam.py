@@ -56,10 +56,11 @@ def test_g5_g6_lost_response_then_blocked(tmp_path):
     adapter = adapter_for(FakeClient(task), TARGET)
     ledger = Ledger(tmp_path / "l.db")
     svc = MutationService(adapter, ledger, "s1")
-    ledger.stage("s1", {"object_id": "o1", "frame_idx": 0})
-    ledger.set_state("o1", "s1", "approved")
+    item = {"object_id": "o1", "frame_idx": 0, "label_id": 1, "bbox_xyxy": [1, 1, 5, 5]}
+    ledger.stage("s1", item)
+    svc.approve("o1")
     adapter.write_shapes = lambda shapes: (_ for _ in ()).throw(TimeoutError("reset"))
-    r1 = svc.commit([{"object_id": "o1", "frame_idx": 0, "label_id": 1, "bbox_xyxy": [1, 1, 5, 5]}], {})
+    r1 = svc.commit([item], {})
     assert not r1.reconciled
     r2 = svc.commit([{"object_id": "o1", "frame_idx": 0, "label_id": 1, "bbox_xyxy": [1, 1, 5, 5]}], {})
     assert not r2.reconciled and "reconcile first" in r2.reason

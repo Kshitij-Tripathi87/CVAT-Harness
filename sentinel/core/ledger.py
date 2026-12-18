@@ -11,6 +11,8 @@ import json
 import sqlite3
 from pathlib import Path
 
+from sentinel.core.schemas import digest
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -25,8 +27,9 @@ CREATE TABLE IF NOT EXISTS proposals (
     frame_idx INTEGER NOT NULL,
     payload TEXT NOT NULL,
     state TEXT NOT NULL CHECK (state IN
-        ('staged', 'approved', 'written', 'unreconciled', 'reconciled', 'rolled_back', 'rejected')),
+        ('staged', 'approved', 'written', 'unreconciled', 'reconciled', 'rolled_back', 'rejected', 'conflict')),
     server_shape_ids TEXT NOT NULL DEFAULT '[]',
+    payload_digest TEXT,
     PRIMARY KEY (object_id, session_id)
 );
 CREATE INDEX IF NOT EXISTS idx_proposals_state ON proposals (state);
@@ -36,7 +39,11 @@ CREATE TABLE IF NOT EXISTS leases (
 );
 """
 
-WRITE_BLOCKING_STATES = ("unreconciled",)
+# ``conflict``: the server copy no longer matches what was written (a human
+# edited or deleted it), or an undo could not be verified. Both need a human.
+WRITE_BLOCKING_STATES = ("unreconciled", "conflict")
+_STATES = ("staged", "approved", "written", "unreconciled", "reconciled",
+           "rolled_back", "rejected", "conflict")
 
 
 class Ledger:
@@ -74,8 +81,7 @@ class Ledger:
     def set_state(
         self, object_id: str, session_id: str, state: str, server_shape_ids: list[int] | None = None
     ) -> None:
-        allowed = {"staged", "approved", "written", "unreconciled", "reconciled", "rolled_back", "rejected"}
-        if state not in allowed:
+        if state not in _STATES:
             raise ValueError(f"bad state {state}")
         cur = self.db.execute(
             "UPDATE proposals SET state = ?, server_shape_ids = COALESCE(?, server_shape_ids) "
@@ -84,6 +90,39 @@ class Ledger:
         )
         if cur.rowcount != 1:
             raise KeyError(f"no proposal {object_id} in session {session_id}")
+
+    # -- approval bound to content ---------------------------------------
+    def approve(self, object_id: str, session_id: str) -> str:
+        """Approve the exact staged content and return its digest.
+
+        The digest covers everything the proposal would write (label, geometry,
+        frame, attributes), so changing any of it after approval changes the
+        digest and invalidates the approval.
+        """
+        row = self.db.execute(
+            "SELECT payload, state FROM proposals WHERE object_id = ? AND session_id = ?",
+            (object_id, session_id),
+        ).fetchone()
+        if row is None:
+            raise KeyError(f"no proposal {object_id} in session {session_id}")
+        payload, state = row
+        if state != "staged":
+            raise ValueError(f"proposal {object_id} is {state}, not staged")
+        payload_digest = digest(json.loads(payload))
+        self.db.execute(
+            "UPDATE proposals SET state = 'approved', payload_digest = ? "
+            "WHERE object_id = ? AND session_id = ?",
+            (payload_digest, object_id, session_id),
+        )
+        return payload_digest
+
+    def approval(self, object_id: str, session_id: str) -> dict | None:
+        """The approved payload digest, or None if this proposal is not approved."""
+        row = self.db.execute(
+            "SELECT payload_digest FROM proposals WHERE object_id = ? AND session_id = ? AND state = 'approved'",
+            (object_id, session_id),
+        ).fetchone()
+        return {"payload_digest": row[0]} if row else None
 
     def rows(self, session_id: str, state: str | None = None) -> list[dict]:
         sql = "SELECT payload, state, server_shape_ids FROM proposals WHERE session_id = ?"
@@ -103,18 +142,18 @@ class Ledger:
         ).fetchone()
         return count == 0
 
-    def rollback(self, session_id: str) -> list[int]:
-        """Mark written proposals rolled back and return the server ids to delete."""
-        ids: list[int] = []
+    def undo_eligible(self, session_id: str) -> list[dict]:
+        """Written proposals with their ids and recorded payload digest."""
         rows = self.db.execute(
-            "SELECT object_id, server_shape_ids FROM proposals "
-            "WHERE session_id = ? AND state IN ('written', 'reconciled')",
+            "SELECT object_id, server_shape_ids, payload_digest, payload FROM proposals "
+            "WHERE session_id = ? AND state IN ('written', 'reconciled') ORDER BY frame_idx, object_id",
             (session_id,),
         ).fetchall()
-        for object_id, raw in rows:
-            ids.extend(json.loads(raw))
-            self.set_state(object_id, session_id, "rolled_back")
-        return sorted(ids)
+        return [
+            {"object_id": oid, "server_shape_ids": json.loads(raw), "payload_digest": pd,
+             "proposal": json.loads(payload)}
+            for oid, raw, pd, payload in rows
+        ]
 
     # -- task lease (single writer) ---------------------------------------
     def acquire_lease(self, task_id: int, session_id: str) -> bool:

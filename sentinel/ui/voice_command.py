@@ -1,12 +1,15 @@
 """Voice command state machine for the desktop agent.
 
-States: READY -> LISTENING -> UNDERSTANDING -> WORKING -> RESULT -> READY.
+States: OFF -> ARMED -> LISTENING -> TRANSCRIBING -> INTERPRETING -> WORKING
+-> REVIEW -> VERIFIED / FAILED / CANCELLED (see ``STATES``).
 
 Safety rules encoded here (tested in tests/test_voice_command.py):
 - the wake word only opens the microphone; it never executes anything;
 - a second wake word interrupts a spoken response and starts a new request;
 - "stop" ends listening immediately, discarding captured audio;
 - a resolved command is always shown for confirmation before work starts;
+- ``verify`` records readback evidence: the UI may only show VERIFIED when
+  the guarded write path reconciled the stored shapes;
 - request_write() can stage a write request but never approves one: the
   guarded commit path still requires explicit human approval.
 

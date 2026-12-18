@@ -29,8 +29,9 @@ def api(path, expected=200, *, token=None, key=None, body=None):
 
 
 def smoke():
-    token = next(line.split("=", 1)[1] for line in Path(".env").read_text().splitlines()
-                 if line.startswith("HARNESS_TOKEN="))
+    entries = next(line.split("=", 1)[1] for line in Path(".env").read_text().splitlines()
+                   if line.startswith("HARNESS_TOKENS="))
+    token = entries.split(",")[0].split(":", 1)[1]  # first user's token, loopback smoke only
     deadline = time.monotonic() + 240
     while True:
         try:
