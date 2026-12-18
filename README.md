@@ -39,7 +39,7 @@ docker compose up -d
 python -m spikes.smoke
 ```
 
-Bootstrap creates a private, random local `.env` once. Retain it for the life of the volumes. The smoke test waits for the sandbox, verifies the CVAT version, submits one synthetic plan, replays it, reads it back and checks rejection of a conflicting request. Stop with `docker compose down` to preserve local volumes.
+Bootstrap creates a private, random local `.env` once, including a per-checkout `local` Harness token. Retain it for the life of the volumes and do not share or commit it. The smoke test waits for the sandbox, verifies the CVAT version, submits one synthetic plan, replays it, reads it back and checks rejection of a conflicting request. Stop with `docker compose down` to preserve local volumes.
 
 | Local destination | Purpose |
 |---|---|
