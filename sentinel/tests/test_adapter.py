@@ -71,7 +71,7 @@ def test_read_and_write_roundtrip():
     task = FakeTask()
     a = adapter_for(FakeClient(task), target())
     assert a.frame_count() == 4
-    assert a.read_frame(0).startswith(b"\\x89PNG")
+    assert a.read_frame(0).startswith(b"\x89PNG")
     with pytest.raises(ValueError):
         a.read_frame(4)
     ids = a.write_shapes([{"label_id": 1, "type": "rectangle", "points": [1, 1, 5, 5],
