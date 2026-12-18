@@ -125,6 +125,31 @@ class MutationIntent(Contract):
     proposal_ids: list[Name] = Field(min_length=1)
 
 
+class ContextSnapshot(Contract):
+    """What a command was resolved against. A command is only valid while it matches.
+
+    ``annotation_revision`` is the server's annotation revision digest, so any
+    human edit, another session's write or a task switch makes old plans stale.
+    """
+
+    schema_version: Literal["context-snapshot.v1"] = "context-snapshot.v1"
+    task_id: int = Field(gt=0)
+    job_id: int | None = Field(default=None, gt=0)
+    frame_idx: int = Field(ge=0)
+    selection: list[Name] = Field(default_factory=list)
+    ontology_revision: Name
+    annotation_revision: Digest
+
+    def superseded_by(self, current: "ContextSnapshot") -> bool:
+        """True if anything a resolved command depends on has changed."""
+        return (
+            self.task_id != current.task_id
+            or self.job_id != current.job_id
+            or self.ontology_revision != current.ontology_revision
+            or self.annotation_revision != current.annotation_revision
+        )
+
+
 class Receipt(Contract):
     schema_version: Literal["receipt.v1"] = "receipt.v1"
     intent_digest: Digest

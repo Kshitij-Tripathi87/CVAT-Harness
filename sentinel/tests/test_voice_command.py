@@ -8,6 +8,10 @@ def cmd(action="suggest", **kw):
     return ResolvedCommand(**{**base, **kw})
 
 
+def _cmd_with_context(context):
+    return cmd(context=context)
+
+
 def test_happy_path():
     v = VoiceSession()
     v.heard_wake_word()
@@ -114,3 +118,39 @@ def test_cancel_only_from_active_states():
     v.resolve(cmd())
     v.cancel()
     assert v.state == "CANCELLED"
+
+
+def snapshot(annotation_revision="a" * 64, task_id=1):
+    from sentinel.core.schemas import ContextSnapshot
+
+    return ContextSnapshot(task_id=task_id, frame_idx=10, selection=["shape_7"],
+                           ontology_revision="onto-v1", annotation_revision=annotation_revision)
+
+
+def test_task_change_invalidates_pending_context():
+    v = VoiceSession()
+    v.heard_wake_word()
+    v.resolve(_cmd_with_context(snapshot()))
+    assert not v.context_changed(snapshot())  # same context: nothing to invalidate
+    assert v.context_changed(snapshot(annotation_revision="b" * 64))  # a human edited
+    assert v.state == "CANCELLED" and v.pending is None
+    with pytest.raises(VoiceStateError):  # nothing to confirm against stale context
+        v.confirm()
+
+
+def test_switching_task_invalidates_even_while_working():
+    v = VoiceSession()
+    v.heard_wake_word()
+    base = _cmd_with_context(snapshot())
+    v.resolve(base)
+    v.confirm()
+    assert v.state == "WORKING"
+    assert v.context_changed(snapshot(task_id=2))
+    assert v.state == "CANCELLED"
+
+
+def test_no_context_means_nothing_to_invalidate():
+    v = VoiceSession()
+    v.heard_wake_word()
+    v.resolve(cmd())
+    assert not v.context_changed(snapshot())

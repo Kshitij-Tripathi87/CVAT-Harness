@@ -41,6 +41,7 @@ class ResolvedCommand:
     labels: tuple[str, ...] = ()
     transcript: str = ""
     confidence: float = 0.0
+    context: object | None = None  # ContextSnapshot the command was resolved against
 
 
 @dataclass
@@ -107,6 +108,23 @@ class VoiceSession:
             command.transcript = self.transcript
         self.pending = command
         self._to("INTERPRETING", "resolved")
+
+    def context_changed(self, current) -> bool:
+        """Invalidate pending work if the CVAT context it was resolved against moved.
+
+        Returns True when something was invalidated. The annotator must resolve
+        the command again against the new context; nothing is re-targeted.
+        """
+        pending = self.pending
+        if pending is None or pending.context is None:
+            return False
+        if not pending.context.superseded_by(current):
+            return False
+        self.pending = None
+        self.transcript = ""
+        if self.state in ("INTERPRETING", "WORKING", "REVIEW"):
+            self._to("CANCELLED", "context_stale")
+        return True
 
     def confirm(self) -> ResolvedCommand:
         """The human confirmed the action card; work may start."""
