@@ -19,16 +19,36 @@ jobs:
         working-directory: inspection/cube/windows
     steps:
       - uses: actions/checkout@v4
+        id: checkout
+        continue-on-error: true
+      - name: Recover pinned packaging inputs through the contents API
+        if: steps.checkout.outcome == 'failure'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $root = 'inspection/cube'
+          foreach ($path in @('windows/Companion.cs','windows/companion.wxs','extension/manifest.json','extension/background.js','extension/panel.js')) {
+            $target = Join-Path $root $path
+            New-Item -Force -ItemType Directory (Split-Path $target) | Out-Null
+            $blob = gh api "repos/$env:GITHUB_REPOSITORY/contents/${root}/${path}?ref=$env:GITHUB_SHA" | ConvertFrom-Json
+            if ($LASTEXITCODE -or !$blob.content) { throw "Missing pinned input $path" }
+            [IO.File]::WriteAllBytes([IO.Path]::GetFullPath($target), [Convert]::FromBase64String($blob.content))
+          }
       - name: Compile tray and package per-user installer
         run: |
           & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Companion.cs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe" companion.iss
+          New-Item -ItemType Directory -Force Output | Out-Null
+          & "$env:WIX/bin/candle.exe" -nologo companion.wxs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & "$env:WIX/bin/light.exe" -nologo -out Output/CVAT-Harness-Inspection.msi companion.wixobj
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Check install, tray process and uninstall
         run: |
           $dir = Join-Path $env:LOCALAPPDATA 'Programs/CVATHarnessInspection'
-          $setup = Start-Process ./Output/CVAT-Harness-Inspection-Setup.exe -ArgumentList '/VERYSILENT','/NORESTART' -PassThru -Wait
+          $msi = (Resolve-Path ./Output/CVAT-Harness-Inspection.msi).Path
+          $setup = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart" -PassThru -Wait
           if ($setup.ExitCode) { throw "Install failed" }
           foreach ($path in @("$dir/Companion.exe","$dir/extension/manifest.json",([IO.Path]::Combine([Environment]::GetFolderPath('Startup'),'CVAT Harness Inspection.lnk')))) {
             if (!(Test-Path $path)) { throw "Missing $path" }
@@ -38,11 +58,13 @@ jobs:
           if ($tray.HasExited) { throw "Tray exited early" }
           Stop-Process -Id $tray.Id -Force
           $tray.WaitForExit()
-          $remove = Start-Process "$dir/unins000.exe" -ArgumentList '/VERYSILENT','/NORESTART' -PassThru -Wait
+          $remove = Start-Process msiexec.exe -ArgumentList "/x `"$msi`" /qn /norestart" -PassThru -Wait
           if ($remove.ExitCode -or (Test-Path "$dir/Companion.exe")) { throw "Uninstall failed" }
-          (Get-FileHash ./Output/*.exe).Hash | Set-Content ./Output/SHA256.txt
+          (Get-FileHash $msi).Hash | Set-Content ./Output/SHA256.txt
       - uses: actions/upload-artifact@v4
         with:
           name: inspection-companion-unsigned-${{ github.sha }}
-          path: inspection/cube/windows/Output/
+          path: |
+            inspection/cube/windows/Output/*.msi
+            inspection/cube/windows/Output/SHA256.txt
           if-no-files-found: error

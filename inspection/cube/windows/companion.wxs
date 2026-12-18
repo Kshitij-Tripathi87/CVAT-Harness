@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" Name="CVAT Harness Inspection" Language="1033" Version="0.1.0" Manufacturer="CVAT Harness" UpgradeCode="DDE95395-3CEC-4BCF-9A63-9C48E33CB4F9">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited"/>
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version is already installed."/>
+    <MediaTemplate EmbedCab="yes"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder"><Directory Id="ProgramsDir" Name="Programs"><Directory Id="INSTALLDIR" Name="CVATHarnessInspection">
+        <Component Id="Tray" Guid="AD586529-141B-4780-9BD4-C2C330C755DA">
+          <File Id="TrayExe" Source="Companion.exe"/>
+          <RegistryValue Root="HKCU" Key="Software\CVATHarness\Inspection" Name="Installed" Type="integer" Value="1" KeyPath="yes"/>
+          <Shortcut Id="Launch" Directory="ProgramMenuFolder" Name="CVAT Harness Inspection" Target="[#TrayExe]" WorkingDirectory="INSTALLDIR"/>
+          <Shortcut Id="Login" Directory="StartupFolder" Name="CVAT Harness Inspection" Target="[#TrayExe]" WorkingDirectory="INSTALLDIR"/>
+          <RemoveFolder Id="CleanApp" Directory="INSTALLDIR" On="uninstall"/>
+        </Component>
+        <Directory Id="ExtensionDir" Name="extension"><Component Id="Browser" Guid="588CE748-B0D5-4614-9464-E58A0DC14FA8">
+          <File Id="Manifest" Source="..\extension\manifest.json"/>
+          <File Id="Panel" Source="..\extension\panel.js"/>
+          <File Id="Background" Source="..\extension\background.js"/>
+          <RegistryValue Root="HKCU" Key="Software\CVATHarness\Inspection" Name="Extension" Type="integer" Value="1" KeyPath="yes"/>
+          <RemoveFolder Id="CleanExtension" Directory="ExtensionDir" On="uninstall"/>
+        </Component></Directory>
+      </Directory></Directory></Directory>
+      <Directory Id="ProgramMenuFolder"/><Directory Id="StartupFolder"/>
+    </Directory>
+    <Feature Id="Inspection" Title="Inspection companion" Level="1"><ComponentRef Id="Tray"/><ComponentRef Id="Browser"/></Feature>
+  </Product>
+</Wix>
