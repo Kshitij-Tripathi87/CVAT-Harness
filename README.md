@@ -1,5 +1,15 @@
 # CVAT Harness
 
+## Current product direction
+
+The next development lane is the local Sentinel annotation assistant: conversational invocation, CVAT context, task-scoped specialist workers, long-video processing and evidence-backed annotation proposals. There is no customer pilot dataset yet. Public-data training and qualification run in a controlled Python virtual environment, with CVAT Online/Cloud as the first hosted CVAT integration target.
+
+- [Public-data, licensing, CVAT Cloud and qualification plan](docs/public-data-and-cvat-cloud-plan.md)
+- Dataset admission and reproducible source-group splitting: `python -m sentinel.datasets --help`
+
+Enterprise-specific annotation attributes and workflow mappings are intentionally deferred until human reviewers approve them. The current synthetic model experiments are not production accuracy evidence. Live CVAT Cloud, real model weights, microphone capture, background desktop runtime and the signed desktop installer remain separate qualification gates.
+
+
 **Phase 2 · learned detection, segmentation and temporal tracking**
 
 [Model, results and reproduction](docs/learned-parts.md) cover the CPU model, live CVAT round trip, a tracking correction and the grayscale failure. The model is for synthetic review only.
