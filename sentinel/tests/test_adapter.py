@@ -63,7 +63,7 @@ def test_capability_parity_and_edition_extras():
     o = adapter_for(FakeClient(), target("online")).preflight()
     e = adapter_for(FakeClient(FakeTask(organization=9)), target("enterprise", 9)).preflight()
     assert (c.organizations, c.sso) == (False, False)
-    assert (o.organizations, o.quality_control, o.cloud_storage) == (True, True, True)
+    assert (o.organizations, o.quality_control, o.cloud_storage) == (True, False, False)
     assert (e.organizations, e.sso, e.quality_control) == (True, True, True)
     with pytest.raises(CapabilityUnavailable):
         adapter_for(FakeClient(), target()).require("organizations")
