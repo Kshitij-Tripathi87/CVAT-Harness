@@ -90,8 +90,8 @@ def test_g8_kill_switch():
 # G9: one writer per task
 def test_g9_single_writer(tmp_path):
     ledger = Ledger(tmp_path / "l.db")
-    assert ledger.acquire_lease(3, "s1")
-    assert not ledger.acquire_lease(3, "s2")
+    assert ledger.acquire_lease(3, "s1", "worker-a")
+    assert not ledger.acquire_lease(3, "s2", "worker-b")
     ledger.close()
 
 

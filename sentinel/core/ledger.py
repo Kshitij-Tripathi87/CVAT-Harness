@@ -35,8 +35,28 @@ CREATE TABLE IF NOT EXISTS proposals (
 CREATE INDEX IF NOT EXISTS idx_proposals_state ON proposals (state);
 CREATE TABLE IF NOT EXISTS leases (
     task_id INTEGER PRIMARY KEY,
-    session_id TEXT NOT NULL UNIQUE
+    session_id TEXT NOT NULL UNIQUE,
+    worker_id TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    token TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS jobs (
+    job_id TEXT NOT NULL PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    task_id INTEGER NOT NULL,
+    action TEXT NOT NULL,
+    status TEXT NOT NULL
+        CHECK (status IN ('running', 'clarification', 'prepared', 'verified',
+                          'reconciliation', 'failed', 'cancelled')),
+    step TEXT NOT NULL DEFAULT '',
+    checkpoint TEXT,
+    error TEXT,
+    receipt TEXT,
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+CREATE INDEX IF NOT EXISTS idx_jobs_session ON jobs (session_id);
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs (status);
 """
 
 # ``conflict``: the server copy no longer matches what was written (a human
@@ -155,13 +175,118 @@ class Ledger:
             for oid, raw, pd, payload in rows
         ]
 
-    # -- task lease (single writer) ---------------------------------------
-    def acquire_lease(self, task_id: int, session_id: str) -> bool:
-        try:
-            self.db.execute("INSERT INTO leases (task_id, session_id) VALUES (?, ?)", (task_id, session_id))
-            return True
-        except sqlite3.IntegrityError:
-            return False
+    # -- worker leases with fencing --------------------------------------
+    # A lease is a capability, not a lock: it has an expiry and a fresh
+    # fencing token on every grant. A stalled worker's lease expires and
+    # another worker resumes; the old worker's token is then rejected, so it
+    # can no longer publish a result. All times are UTC ISO strings.
+    def acquire_lease(
+        self, task_id: int, session_id: str, worker_id: str, ttl_seconds: int = 300,
+        now: str | None = None,
+    ) -> str | None:
+        """Take or renew a lease. Returns the fencing token, or None if held elsewhere."""
+        import uuid
+        from datetime import datetime, timedelta, timezone
 
-    def release_lease(self, task_id: int, session_id: str) -> None:
-        self.db.execute("DELETE FROM leases WHERE task_id = ? AND session_id = ?", (task_id, session_id))
+        now_dt = datetime.fromisoformat(now) if now else datetime.now(timezone.utc)
+        stamp = now_dt.isoformat()
+        expires = (now_dt + timedelta(seconds=ttl_seconds)).isoformat()
+        token = uuid.uuid4().hex
+        row = self.db.execute(
+            "SELECT worker_id, expires_at FROM leases WHERE task_id = ? AND session_id = ?",
+            (task_id, session_id),
+        ).fetchone()
+        if row is None:
+            try:
+                self.db.execute(
+                    "INSERT INTO leases (task_id, session_id, worker_id, expires_at, token) "
+                    "VALUES (?,?,?,?,?)",
+                    (task_id, session_id, worker_id, expires, token),
+                )
+            except sqlite3.IntegrityError:  # task leased to a different session
+                return None
+            return token
+        holder, holder_expires = row
+        if holder != worker_id and holder_expires > stamp:  # live lease, someone else
+            return None
+        # Expired (or ours): renew with a NEW token, which fences the old holder.
+        self.db.execute(
+            "UPDATE leases SET worker_id = ?, expires_at = ?, token = ? "
+            "WHERE task_id = ? AND session_id = ?",
+            (worker_id, expires, token, task_id, session_id),
+        )
+        return token
+
+    def lease_valid(self, task_id: int, session_id: str, token: str, now: str | None = None) -> bool:
+        from datetime import datetime, timezone
+
+        stamp = now or datetime.now(timezone.utc).isoformat()
+        row = self.db.execute(
+            "SELECT token, expires_at FROM leases WHERE task_id = ? AND session_id = ?",
+            (task_id, session_id),
+        ).fetchone()
+        return row is not None and row[0] == token and row[1] > stamp
+
+    def release_lease(self, task_id: int, session_id: str, token: str | None = None) -> bool:
+        """Release only if the caller still holds the current fencing token."""
+        if token is None:
+            cur = self.db.execute("DELETE FROM leases WHERE task_id = ? AND session_id = ?",
+                                  (task_id, session_id))
+        else:
+            cur = self.db.execute(
+                "DELETE FROM leases WHERE task_id = ? AND session_id = ? AND token = ?",
+                (task_id, session_id, token),
+            )
+        return cur.rowcount == 1
+
+    # -- durable jobs -----------------------------------------------------
+    # Statuses match docs/agent-operating-design.md, so the user-facing
+    # status always has a stored record behind it (checkpoint, receipt, ...).
+    _TRANSITIONS = {
+        "running": {"prepared", "clarification", "reconciliation", "failed", "cancelled"},
+        "prepared": {"verified", "reconciliation", "failed", "cancelled"},
+        "clarification": {"running", "cancelled", "failed"},
+        "reconciliation": {"verified", "failed"},
+        "verified": set(),
+        "failed": set(),
+        "cancelled": set(),
+    }
+
+    def start_job(self, job_id: str, session_id: str, task_id: int, action: str) -> None:
+        self.db.execute(
+            "INSERT INTO jobs (job_id, session_id, task_id, action, status) "
+            "VALUES (?,?,?,?,'running')",
+            (job_id, session_id, task_id, action),
+        )
+
+    def job(self, job_id: str) -> dict | None:
+        row = self.db.execute(
+            "SELECT job_id, session_id, task_id, action, status, step, checkpoint, error, receipt "
+            "FROM jobs WHERE job_id = ?",
+            (job_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        keys = ("job_id", "session_id", "task_id", "action", "status", "step",
+                "checkpoint", "error", "receipt")
+        return {k: (json.loads(v) if k in ("checkpoint", "receipt") and v else v)
+                for k, v in zip(keys, row)}
+
+    def update_job(self, job_id: str, status: str | None = None, step: str | None = None,
+                   checkpoint: dict | None = None, error: str | None = None,
+                   receipt: dict | None = None) -> None:
+        """Advance a job. Illegal transitions are rejected, never silently applied."""
+        current = self.job(job_id)
+        if current is None:
+            raise KeyError(job_id)
+        if status is not None and status != current["status"]:
+            if status not in self._TRANSITIONS[current["status"]]:
+                raise ValueError(f"job {job_id}: {current['status']} -> {status} not allowed")
+        self.db.execute(
+            "UPDATE jobs SET status = COALESCE(?, status), step = COALESCE(?, step), "
+            "checkpoint = COALESCE(?, checkpoint), error = COALESCE(?, error), "
+            "receipt = COALESCE(?, receipt), updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') "
+            "WHERE job_id = ?",
+            (status, step, json.dumps(checkpoint) if checkpoint is not None else None,
+             error, json.dumps(receipt) if receipt is not None else None, job_id),
+        )

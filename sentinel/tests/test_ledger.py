@@ -74,7 +74,69 @@ def test_bad_state_rejected(ledger):
 
 
 def test_single_writer_lease(ledger):
-    assert ledger.acquire_lease(3, "s1")
-    assert not ledger.acquire_lease(3, "s2")
-    ledger.release_lease(3, "s1")
-    assert ledger.acquire_lease(3, "s2")
+    assert ledger.acquire_lease(3, "s1", "worker-a")
+    assert not ledger.acquire_lease(3, "s2", "worker-b")  # live lease held elsewhere
+    assert ledger.release_lease(3, "s1")
+    assert ledger.acquire_lease(3, "s2", "worker-b")
+
+
+# Durable unattended execution: leases expire and are fenced ----------------
+T0 = "2026-12-17T10:00:00+00:00"
+T1 = "2026-12-17T10:06:00+00:00"  # past a 300 s TTL
+
+
+def test_expired_lease_is_resumed_by_another_worker(ledger):
+    old = ledger.acquire_lease(3, "s1", "worker-a", ttl_seconds=300, now=T0)
+    assert old and ledger.lease_valid(3, "s1", old, now=T0)
+    assert ledger.acquire_lease(3, "s1", "worker-b", ttl_seconds=300, now=T0) is None
+    new = ledger.acquire_lease(3, "s1", "worker-b", ttl_seconds=300, now=T1)
+    assert new and new != old
+    # the stalled worker can no longer publish: its token is fenced out
+    assert not ledger.lease_valid(3, "s1", old, now=T1)
+    assert ledger.lease_valid(3, "s1", new, now=T1)
+    # and it cannot release the new holder's lease
+    assert not ledger.release_lease(3, "s1", old)
+    assert ledger.release_lease(3, "s1", new)
+
+
+def test_lease_expires_even_if_nobody_resumes(ledger):
+    token = ledger.acquire_lease(3, "s1", "worker-a", ttl_seconds=60, now=T0)
+    assert not ledger.lease_valid(3, "s1", token, now=T1)
+
+
+# Durable jobs: every user-visible status has a stored record ----------------
+def test_job_lifecycle_is_durable(ledger):
+    ledger.start_job("j1", "s1", 3, "refine_selection")
+    assert ledger.job("j1")["status"] == "running"
+    ledger.update_job("j1", step="segment", checkpoint={"frames_done": 1})
+    ledger.update_job("j1", status="prepared")
+    ledger.update_job("j1", status="verified", receipt={"readback_digest": "a" * 64})
+    job = ledger.job("j1")
+    assert (job["status"], job["checkpoint"], job["receipt"]) == (
+        "verified", {"frames_done": 1}, {"readback_digest": "a" * 64})
+
+
+def test_job_survives_reopen(tmp_path):
+    path = tmp_path / "l.db"
+    first = Ledger(path)
+    first.start_job("j1", "s1", 3, "refine_selection")
+    first.update_job("j1", step="awaiting approval")
+    first.close()
+    second = Ledger(path)  # a restarted server sees the same job
+    assert second.job("j1")["step"] == "awaiting approval"
+    second.close()
+
+
+def test_illegal_job_transitions_are_rejected(ledger):
+    ledger.start_job("j1", "s1", 3, "refine_selection")
+    with pytest.raises(ValueError):  # cannot skip preparation and readback
+        ledger.update_job("j1", status="verified")
+    with pytest.raises(ValueError):
+        ledger.update_job("j1", status="bogus")
+    ledger.update_job("j1", status="cancelled")
+    ledger.start_job("j2", "s1", 3, "refine_selection")
+    ledger.update_job("j2", status="prepared")
+    ledger.update_job("j2", status="failed", error="worker crashed")
+    with pytest.raises(ValueError):
+        ledger.update_job("j2", status="running")  # terminal states stay terminal
+    assert ledger.job("j2")["error"] == "worker crashed"
