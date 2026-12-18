@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 
-from sentinel.datasets.contracts import Activity, DatasetManifest
+from sentinel.datasets.contracts import Activity, AssetLicenseRecord, DatasetManifest
 
 
 class DatasetAdmissionError(RuntimeError):
@@ -61,8 +62,14 @@ def sha256_file(path: str | Path) -> str:
     return digest.hexdigest()
 
 
-def verify_manifest_files(manifest: DatasetManifest, root: str | Path) -> dict[str, int]:
-    """Verify every referenced inventory/annotation file and its recorded digest."""
+def verify_manifest_files(
+    manifest: DatasetManifest,
+    root: str | Path,
+    *,
+    activity: Activity | None = None,
+    commercial: bool = False,
+) -> dict[str, int]:
+    """Verify sequence inventories and optional per-asset license evidence."""
     data_root = Path(root).expanduser().resolve(strict=True)
     checked = 0
     frames = 0
@@ -82,4 +89,43 @@ def verify_manifest_files(manifest: DatasetManifest, root: str | Path) -> dict[s
                     f"{sequence.sequence_id}: annotation SHA-256 mismatch"
                 )
             checked += 1
-    return {"files_verified": checked, "frames_declared": frames}
+
+    assets_checked = 0
+    if manifest.asset_license_inventory is not None:
+        asset_file = _safe_relative(data_root, manifest.asset_license_inventory)
+        if sha256_file(asset_file) != manifest.asset_license_inventory_sha256:
+            raise DatasetAdmissionError("per-asset license inventory SHA-256 mismatch")
+        seen: set[str] = set()
+        with asset_file.open("r", encoding="utf-8") as source:
+            for line_number, line in enumerate(source, start=1):
+                if not line.strip():
+                    continue
+                try:
+                    record = AssetLicenseRecord.model_validate_json(line)
+                except ValueError as exc:
+                    raise DatasetAdmissionError(
+                        f"invalid per-asset license record at line {line_number}: {exc}"
+                    ) from exc
+                if record.asset_id in seen:
+                    raise DatasetAdmissionError(f"duplicate per-asset license ID: {record.asset_id}")
+                seen.add(record.asset_id)
+                if record.status != "approved":
+                    raise DatasetAdmissionError(
+                        f"asset {record.asset_id}: license status is {record.status!r}, not approved"
+                    )
+                if activity is not None and activity not in record.permitted_activities:
+                    raise DatasetAdmissionError(
+                        f"asset {record.asset_id}: does not permit {activity!r}"
+                    )
+                if commercial and "commercial_use" not in record.permitted_activities:
+                    raise DatasetAdmissionError(
+                        f"asset {record.asset_id}: commercial use is not approved"
+                    )
+                assets_checked += 1
+        checked += 1
+
+    return {
+        "files_verified": checked,
+        "frames_declared": frames,
+        "asset_licenses_verified": assets_checked,
+    }
