@@ -96,7 +96,7 @@ def test_external_root_and_inventory_verification(tmp_path):
         sequences=[record],
     )
     assert require_external_root(data, repo) == data.resolve()
-    assert verify_manifest_files(manifest, data) == {"files_verified": 2, "frames_declared": 1}
+    assert verify_manifest_files(manifest, data) == {"files_verified": 2, "frames_declared": 1, "asset_licenses_verified": 0}
     with pytest.raises(DatasetAdmissionError, match="outside"):
         require_external_root(repo / "data", repo)
 
@@ -162,7 +162,6 @@ def test_split_validation_requires_all_partitions(tmp_path):
 
 
 def test_per_asset_license_inventory_is_checked_for_commercial_use(tmp_path):
-    import json
     from datetime import date
     from sentinel.datasets.contracts import AssetLicenseRecord
 
