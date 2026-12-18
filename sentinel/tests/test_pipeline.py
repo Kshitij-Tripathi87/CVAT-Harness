@@ -1,5 +1,3 @@
-import numpy as np
-
 from sentinel.core.schemas import CvatTarget, TaskSpec
 from sentinel.synth.generator import generate_scene
 from sentinel.vision.pipeline import run_frames
