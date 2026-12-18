@@ -159,3 +159,89 @@ def test_split_validation_requires_all_partitions(tmp_path):
     validate_split_records(records)
     with pytest.raises(ValueError, match="empty dataset splits"):
         validate_split_records(records[:2])
+
+
+def test_per_asset_license_inventory_is_checked_for_commercial_use(tmp_path):
+    import json
+    from datetime import date
+    from sentinel.datasets.contracts import AssetLicenseRecord
+
+    record = sequence("seq1", "camera1", "train", tmp_path)
+    asset = AssetLicenseRecord(
+        asset_id="img001",
+        source_url="https://images.example.invalid/001.jpg",
+        license_name="CC BY 2.0",
+        license_url="https://creativecommons.org/licenses/by/2.0/",
+        attribution="Photographer name",
+        status="approved",
+        permitted_activities=["training", "evaluation", "commercial_use"],
+        reviewed_by="reviewer",
+        reviewed_on=date(2026, 12, 18),
+    )
+    inventory = tmp_path / "asset-licenses.jsonl"
+    inventory.write_text(asset.model_dump_json() + "\n", encoding="utf-8")
+    manifest = DatasetManifest(
+        dataset_id="image-data", release="v1",
+        official_url="https://example.invalid/data",
+        retrieved_on=date(2026, 12, 18),
+        license=approved_license("training", "evaluation", "commercial_use"),
+        sequences=[record],
+        requires_per_asset_license=True,
+        asset_license_inventory=inventory.name,
+        asset_license_inventory_sha256=hashlib.sha256(inventory.read_bytes()).hexdigest(),
+    )
+    result = verify_manifest_files(
+        manifest, tmp_path, activity="training", commercial=True
+    )
+    assert result["asset_licenses_verified"] == 1
+
+
+def test_per_asset_license_blocks_unreviewed_or_noncommercial_asset(tmp_path):
+    from datetime import date
+    from sentinel.datasets.contracts import AssetLicenseRecord
+
+    record = sequence("seq1", "camera1", "train", tmp_path)
+    asset = AssetLicenseRecord(
+        asset_id="img001",
+        source_url="https://images.example.invalid/001.jpg",
+        license_name="CC BY-NC",
+        license_url="https://creativecommons.org/licenses/by-nc/4.0/",
+        attribution="Photographer name",
+        status="approved",
+        permitted_activities=["training", "evaluation"],
+        reviewed_by="reviewer",
+        reviewed_on=date(2026, 12, 18),
+    )
+    inventory = tmp_path / "asset-licenses.jsonl"
+    inventory.write_text(asset.model_dump_json() + "\n", encoding="utf-8")
+    manifest = DatasetManifest(
+        dataset_id="image-data", release="v1",
+        official_url="https://example.invalid/data",
+        retrieved_on=date(2026, 12, 18),
+        license=approved_license("training", "evaluation", "commercial_use"),
+        sequences=[record],
+        requires_per_asset_license=True,
+        asset_license_inventory=inventory.name,
+        asset_license_inventory_sha256=hashlib.sha256(inventory.read_bytes()).hexdigest(),
+    )
+    with pytest.raises(DatasetAdmissionError, match="commercial use"):
+        verify_manifest_files(manifest, tmp_path, activity="training", commercial=True)
+
+
+def test_per_asset_license_inventory_required_when_declared():
+    from datetime import date
+
+    record = SequenceRecord(
+        sequence_id="seq1", split_group="camera1", split="train",
+        modalities=["rgb"], annotation_types=["bbox"], frame_count=1,
+        frame_inventory="seq1.txt", frame_inventory_sha256="b" * 64,
+    )
+    with pytest.raises(ValueError, match="requires a per-asset"):
+        DatasetManifest(
+            dataset_id="image-data", release="v1",
+            official_url="https://example.invalid/data",
+            retrieved_on=date(2026, 12, 18),
+            license=approved_license("training", "evaluation"),
+            sequences=[record],
+            requires_per_asset_license=True,
+        )
