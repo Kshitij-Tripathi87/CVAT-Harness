@@ -50,7 +50,9 @@ def validate_command(args: argparse.Namespace) -> int:
     root = require_external_root(args.root, repo)
     manifest = _read_manifest(Path(args.manifest))
     require_activity(manifest, args.activity, commercial=args.commercial)
-    totals = verify_manifest_files(manifest, root)
+    totals = verify_manifest_files(
+        manifest, root, activity=args.activity, commercial=args.commercial
+    )
     validate_split_records(manifest.sequences)
     print(json.dumps({
         "status": "admitted",
