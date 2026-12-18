@@ -16,7 +16,7 @@ Name = Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
 Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 
 ScenarioName = Literal["clear_eo", "foggy_degraded", "infrared_thermal", "seasonal_shift"]
-Edition = Literal["community", "enterprise"]
+Edition = Literal["community", "online", "enterprise"]
 ExecutionMode = Literal["SUPERVISED", "AUTONOMOUS_PREPARE"]
 DecisionType = Literal["STAGE", "REVIEW", "REJECT", "BLOCK"]
 RouteBand = Literal["REVIEW_HIGH", "REVIEW_MID", "REVIEW_LOW"]
