@@ -5,7 +5,7 @@ from sentinel.eval.assignment import linear_sum_assignment
 
 def brute_force(cost):
     n, m = len(cost), len(cost[0])
-    best, best_cost = None, float("inf")
+    best_cost = float("inf")
     if n <= m:
         for perm in permutations(range(m), n):
             best_cost = min(best_cost, sum(cost[i][perm[i]] for i in range(n)))
