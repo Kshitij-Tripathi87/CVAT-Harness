@@ -59,6 +59,28 @@ Never commit raw public datasets, customer media, exported annotations, model we
 
 ## 4. Training and evaluation approach
 
+### Repository implementation
+
+The first fail-closed dataset controls now live in `sentinel/datasets/`:
+
+- `contracts.py`: versioned dataset, license and sequence records. One source group cannot appear in multiple splits.
+- `admission.py`: checks recorded permitted activities, requires commercial permission for commercial runs, verifies frame/annotation inventory SHA-256 values, and rejects dataset roots inside the Git checkout.
+- `splits.py`: deterministic train/calibration/test assignment at the source-group level, never at the individual-frame level.
+- `cli.py`: validates a manifest and freezes deterministic split assignments without copying raw media.
+
+Create the virtual environment and install the project requirements first. The manifest is JSON and must describe a terms review that a human has actually completed; do not mark terms approved just to make the command pass.
+
+```powershell
+python -m venv .venv
+. .venv/Scripts/Activate.ps1
+python -m pip install -r sentinel/requirements.txt
+python -m sentinel.datasets --help
+python -m sentinel.datasets split C:/datasets/FLIR/manifest.json C:/datasets/FLIR/manifest.split.json --repo-root . --seed flir-release-v1
+python -m sentinel.datasets validate C:/datasets/FLIR/manifest.split.json --root C:/datasets/FLIR --repo-root . --activity evaluation
+```
+
+For commercial training or evaluation, add `--commercial`; the license record must explicitly include `commercial_use`. Keep the dataset, inventories, split manifest, checkpoints and detailed predictions outside the checkout. Commit only code, schemas, license/manifest templates with no private paths, and non-sensitive aggregate scorecards. The CLI validates file inventory digests, not the semantic correctness of the annotations or the dataset publisher's ownership of third-party imagery.
+
 1. **Establish executable baselines first.** Run the current Sentinel pipeline only as a deterministic contract/fixture baseline. `BlobDetector` and `VirtualSam` are stand-ins, not learned detection or SAM segmentation.
 2. **Add real providers behind stable interfaces.** Evaluate exact checkpoints, code versions, weight digests, preprocessing, runtime and licenses. Do not select models by name or benchmark headline alone.
 3. **Train by task and modality.** Keep RGB detection/segmentation, thermal detection/segmentation, video tracking and LiDAR 3D detection/segmentation as distinct experiments. Fuse sensors only where the dataset has true synchronization/calibration and the evaluation supports it.
