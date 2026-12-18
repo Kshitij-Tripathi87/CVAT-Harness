@@ -1,5 +1,7 @@
 import pytest
 
+from sentinel.bridge.connection import connect_cvat_client
+
 from sentinel.bridge.adapters import (
     CapabilityUnavailable,
     CommunityAdapter,
@@ -85,3 +87,22 @@ def test_unknown_label_rejected():
     a = adapter_for(FakeClient(), target())
     with pytest.raises(ValueError):
         a.write_shapes([{"label_id": 99, "type": "rectangle", "points": [1, 1, 5, 5], "frame": 0}])
+
+
+def test_cloud_connection_requires_a_token_before_importing_sdk():
+    with pytest.raises(ValueError, match="Personal Access Token"):
+        connect_cvat_client(target("online"), "   ")
+
+
+def test_cloud_connection_uses_configured_host_and_pat(monkeypatch):
+    import sys
+    from types import ModuleType
+
+    calls = []
+    fake = ModuleType("cvat_sdk")
+    fake.make_client = lambda host, **kwargs: calls.append((host, kwargs)) or object()
+    monkeypatch.setitem(sys.modules, "cvat_sdk", fake)
+
+    client = connect_cvat_client(target("online"), "test-pat")
+    assert client is not None
+    assert calls == [("https://app.cvat.ai", {"access_token": "test-pat"})]
