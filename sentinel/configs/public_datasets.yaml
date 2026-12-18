@@ -1,0 +1,91 @@
+schema_version: public-dataset-registry.v1
+policy:
+  raw_data_location: outside_git_checkout
+  no_automatic_license_inference: true
+  no_enterprise_ontology_inference: true
+  restricted_weights_must_not_enter_product_build: true
+datasets:
+  hit_uav_v1_2_1:
+    priority: 1
+    title: HIT-UAV infrared thermal UAV dataset
+    official_record: https://zenodo.org/records/7633134
+    upstream_repository: https://github.com/suojiashun/HIT-UAV-Infrared-Thermal-Dataset
+    paper: https://www.nature.com/articles/s41597-023-02066-6
+    access: zenodo_api
+    archive_md5: bb6c5a33659b7507eae83458729c6109
+    expected_images: 2898
+    expected_split_counts: {train: 2029, val: 290, test: 579}
+    primary_annotation_format: normal_xml_pascal_voc
+    native_classes: [Person, Car, Bicycle, OtherVehicle, DontCare]
+    ignored_for_training: [DontCare]
+    modality: [thermal_infrared]
+    license_status: review_required
+    license_note: Zenodo and upstream repository display differing CC0/CC-BY-4.0 signals; retain attribution and resolve rights before commercial deployment.
+    experiment_path: experiments/hit_uav
+  flir_adas:
+    priority: 2
+    title: Teledyne FLIR ADAS thermal and visible dataset
+    official_access: https://oem.flir.com/en-in/solutions/automotive/adas-dataset-form/
+    access: registration_required
+    license_status: terms_required_at_download
+    note: Do not use a mirror as the authority for source rights; archive the agreement received at official download.
+  anti_uav410:
+    priority: 3
+    title: Anti-UAV410 infrared drone tracking
+    upstream_repository: https://github.com/HwangBo94/Anti-UAV410
+    access: upstream_release_and_linked_storage
+    license_status: review_required
+    note: Mirrors are acquisition channels only; record the original release and exact terms.
+  cst_anti_uav:
+    priority: 4
+    title: CST-Anti-UAV
+    upstream_repository: https://github.com/PCwenyue/CST-Anti-UAV
+    access: repository_and_linked_drive
+    license_status: non_commercial_only
+    use_lane: research_evaluation_only
+    note: Do not place derived weights in commercial product builds.
+  darpa_invisible_headlights:
+    priority: 5
+    title: DARPA Invisible Headlights
+    registry: https://registry.opendata.aws/darpa-invisible-headlights/
+    s3_uri: s3://ihdataset-01/
+    region: us-east-2
+    access: selective_public_s3
+    license_status: verify_primary_terms
+    note: Download selected sensor paths only after reviewing registry and dataset terms.
+  llvip:
+    priority: 6
+    title: Low-Light Visible-Infrared Paired Dataset
+    homepage: https://bupt-ai-cz.github.io/LLVIP/
+    upstream_repository: https://github.com/bupt-ai-cz/LLVIP
+    access: linked_drive_or_baidu
+    license_status: non_commercial_only
+    use_lane: research_evaluation_only
+    note: Use raw sequence package for video experiments; keep derived weights isolated.
+  m2p2:
+    title: Multimodal Multi-Perspective Perception dataset
+    project_page: https://people.cs.gmu.edu/~xiao/Research/M2P2/
+    upstream_repository: https://github.com/RobotiXX/M2P2
+    access: dataverse
+    estimated_archive_bytes: 1138630000000
+    license_status: review_required
+    note: Multi-terabyte; acquire a selected sequence/run only after license and sensor needs are checked.
+  seeing_through_fog:
+    title: Seeing Through Fog / DENSE
+    upstream_repository: https://github.com/princeton-computational-imaging/SeeingThroughFog
+    portal: https://www.uni-ulm.de/en/in/institute-of-measurement-control-and-micromeasurement/research/data-sets/dense-datasets/
+    license_status: terms_required
+    note: Validate extraction procedure, sensor synchronization and terms before processing.
+  bu_tiv:
+    title: BU-TIV
+    official_page: https://csr.bu.edu/BU-TIV/BUTIV.html
+    license_status: review_required
+    note: Preserve 16-bit raw thermal files and annotation XML; create display derivatives separately.
+  camel:
+    title: CAMEL paired visual and infrared tracking
+    official_page: https://camel.ece.gatech.edu/
+    license_status: review_required
+  ygdir:
+    title: YGDIR infrared dataset
+    upstream_repository: https://github.com/BITfanyu/YGDIR
+    license_status: review_required
