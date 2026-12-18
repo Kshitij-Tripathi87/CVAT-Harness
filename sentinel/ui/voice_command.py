@@ -27,6 +27,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from sentinel.core.schemas import ContextSnapshot
+
 # Canonical ladder shared with docs/server-pilot-delivery-plan.md ("Voice and agent behavior").
 STATES = ("OFF", "ARMED", "LISTENING", "TRANSCRIBING", "INTERPRETING", "WORKING", "REVIEW",
           "VERIFIED", "FAILED", "CANCELLED")
@@ -47,7 +49,7 @@ class ResolvedCommand:
     labels: tuple[str, ...] = ()
     transcript: str = ""
     confidence: float = 0.0
-    context: object | None = None  # ContextSnapshot the command was resolved against
+    context: ContextSnapshot | None = None  # the context the command was resolved against
 
 
 @dataclass
@@ -60,6 +62,7 @@ class VoiceSession:
     muted: bool = False
     speaking: bool = False
     needs_repeat: bool = False
+    reconciliation_required: bool = False
     history: list[tuple[str, str]] = field(default_factory=list)
 
     def _to(self, state: str, event: str) -> None:
@@ -190,10 +193,28 @@ class VoiceSession:
         self.last_result = result
         self._to("REVIEW", "finished")
 
-    def verify(self, ok: bool) -> None:
-        """A CVAT write is verified only by readback, never by the agent's claim."""
+    def verify(self, ok: bool | None, readback: dict | None = None) -> None:
+        """A CVAT write is verified only by readback, never by the agent's claim.
+
+        Pass the ``WriteResult`` as ``readback`` (or a dict with
+        ``reconciled``/``reason``) so the state comes from the actual outcome.
+        A bare ``verify(True)`` without readback evidence is refused: the UI
+        cannot show VERIFIED on faith.
+        """
         if self.state != "REVIEW":
             raise VoiceStateError(f"nothing to verify in {self.state}")
+        if readback is not None:
+            reconciled = bool(readback.get("reconciled", getattr(readback, "reconciled", False)))
+            reason = readback.get("reason", getattr(readback, "reason", ""))
+            if ok is not None and ok != reconciled:
+                raise VoiceStateError("claimed outcome disagrees with readback evidence")
+            if not reconciled and ("unknown" in reason or "unavailable" in reason
+                                   or "unreconciled" in reason or "reconcile first" in reason):
+                # Outcome uncertain: distinct from a plain mismatch, never shown as done.
+                self.reconciliation_required = True
+            ok = reconciled
+        elif ok is True:
+            raise VoiceStateError("verify(True) requires readback evidence")
         self._to("VERIFIED" if ok else "FAILED", "readback")
 
     def cancel(self) -> None:

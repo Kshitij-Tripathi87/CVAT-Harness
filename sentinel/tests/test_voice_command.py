@@ -30,7 +30,7 @@ def test_happy_path():
     assert v.state == "WORKING" and out.action == "suggest"
     v.finish("12 proposals staged for review")
     assert v.state == "REVIEW" and "12 proposals" in v.last_result
-    v.verify(True)
+    v.verify(None, readback={"reconciled": True, "reason": ""})
     assert v.state == "VERIFIED"
 
 
@@ -115,8 +115,23 @@ def test_verify_requires_review_and_readback():
     v.resolve(cmd())
     v.confirm()
     v.finish("done")
-    v.verify(False)
+    with pytest.raises(VoiceStateError):  # no readback evidence: cannot claim verified
+        v.verify(True)
+    v.verify(None, readback={"reconciled": False, "reason": "readback mismatch: ['o1']"})
     assert v.state == "FAILED"
+
+
+def test_verify_reconciliation_and_mismatched_claims():
+    v = armed()
+    v.heard_wake_word()
+    v.transcribe()
+    v.resolve(cmd())
+    v.confirm()
+    v.finish("done")
+    with pytest.raises(VoiceStateError):  # a claim that disagrees with evidence
+        v.verify(True, readback={"reconciled": False, "reason": "readback mismatch"})
+    v.verify(None, readback={"reconciled": False, "reason": "write outcome unknown: TimeoutError"})
+    assert v.state == "FAILED" and v.reconciliation_required  # distinct from plain failure
 
 
 def test_cancel_only_from_active_states():
