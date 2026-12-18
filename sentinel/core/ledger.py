@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
 from pathlib import Path
 
 from sentinel.core.schemas import digest
@@ -78,11 +79,26 @@ _STATES = ("staged", "approved", "written", "unreconciled", "reconciled",
 class Ledger:
     def __init__(self, path: str | Path):
         self.path = str(path)
-        self.db = sqlite3.connect(self.path, isolation_level=None)
-        self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.execute("PRAGMA foreign_keys=ON")
+        # Runs execute on worker threads (see inspection/cube/runner.py). A
+        # SQLite connection cannot be shared across threads, so each thread
+        # gets its own connection to the same WAL database; the lock keeps
+        # multi-statement read-modify-write sequences from interleaving.
+        self._local = threading.local()
+        self._lock = threading.RLock()
+        self.db  # open the main thread's connection now
         self._migrate()
         self.db.executescript(INDEXES)
+
+    @property
+    def db(self) -> sqlite3.Connection:
+        """This thread's connection (SQLite connections are thread-bound)."""
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = sqlite3.connect(self.path, isolation_level=None, timeout=30)
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA foreign_keys=ON")
+            self._local.conn = conn
+        return conn
 
     def _migrate(self) -> None:
         """Bring an existing database up to the current schema (additive only)."""
@@ -97,7 +113,14 @@ class Ledger:
                 self.db.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
 
     def close(self) -> None:
-        self.db.close()
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            conn.close()
+            self._local.conn = None
+
+    def atomic(self):
+        """Group several statements so no other thread interleaves them."""
+        return self._lock
 
     # -- events -----------------------------------------------------------
     def record(self, session_id: str, kind: str, payload: dict) -> None:
@@ -147,24 +170,25 @@ class Ledger:
 
         if ttl_seconds <= 0:
             raise ValueError("approval must expire")
-        row = self.db.execute(
-            "SELECT payload, state FROM proposals WHERE object_id = ? AND session_id = ?",
-            (object_id, session_id),
-        ).fetchone()
-        if row is None:
-            raise KeyError(f"no proposal {object_id} in session {session_id}")
-        payload, state = row
-        if state != "staged":
-            raise ValueError(f"proposal {object_id} is {state}, not staged")
-        payload_digest = digest(json.loads(payload))
-        nonce = uuid.uuid4().hex
-        expires_at = (datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds)).isoformat()
-        self.db.execute(
-            "UPDATE proposals SET state = 'approved', payload_digest = ?, base_revision = ?, "
-            "approval_nonce = ?, expires_at = ? "
-            "WHERE object_id = ? AND session_id = ?",
-            (payload_digest, base_revision, nonce, expires_at, object_id, session_id),
-        )
+        with self._lock:
+            row = self.db.execute(
+                "SELECT payload, state FROM proposals WHERE object_id = ? AND session_id = ?",
+                (object_id, session_id),
+            ).fetchone()
+            if row is None:
+                raise KeyError(f"no proposal {object_id} in session {session_id}")
+            payload, state = row
+            if state != "staged":
+                raise ValueError(f"proposal {object_id} is {state}, not staged")
+            payload_digest = digest(json.loads(payload))
+            nonce = uuid.uuid4().hex
+            expires_at = (datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds)).isoformat()
+            self.db.execute(
+                "UPDATE proposals SET state = 'approved', payload_digest = ?, base_revision = ?, "
+                "approval_nonce = ?, expires_at = ? "
+                "WHERE object_id = ? AND session_id = ?",
+                (payload_digest, base_revision, nonce, expires_at, object_id, session_id),
+            )
         return {"payload_digest": payload_digest, "base_revision": base_revision,
                 "nonce": nonce, "expires_at": expires_at}
 
@@ -187,11 +211,12 @@ class Ledger:
 
     def consume_approval(self, object_id: str, session_id: str) -> None:
         """Use up the approval: a second commit with the same approval is denied."""
-        cur = self.db.execute(
-            "UPDATE proposals SET state = 'written', approval_nonce = NULL "
-            "WHERE object_id = ? AND session_id = ? AND state = 'approved'",
-            (object_id, session_id),
-        )
+        with self._lock:
+            cur = self.db.execute(
+                "UPDATE proposals SET state = 'written', approval_nonce = NULL "
+                "WHERE object_id = ? AND session_id = ? AND state = 'approved'",
+                (object_id, session_id),
+            )
         if cur.rowcount != 1:
             raise KeyError(f"no live approval for {object_id}")
 
@@ -243,30 +268,31 @@ class Ledger:
         stamp = now_dt.isoformat()
         expires = (now_dt + timedelta(seconds=ttl_seconds)).isoformat()
         token = uuid.uuid4().hex
-        row = self.db.execute(
-            "SELECT worker_id, expires_at FROM leases WHERE task_id = ? AND session_id = ?",
-            (task_id, session_id),
-        ).fetchone()
-        if row is None:
-            try:
-                self.db.execute(
-                    "INSERT INTO leases (task_id, session_id, worker_id, expires_at, token) "
-                    "VALUES (?,?,?,?,?)",
-                    (task_id, session_id, worker_id, expires, token),
-                )
-            except sqlite3.IntegrityError:  # task leased to a different session
+        with self._lock:
+            row = self.db.execute(
+                "SELECT worker_id, expires_at FROM leases WHERE task_id = ? AND session_id = ?",
+                (task_id, session_id),
+            ).fetchone()
+            if row is None:
+                try:
+                    self.db.execute(
+                        "INSERT INTO leases (task_id, session_id, worker_id, expires_at, token) "
+                        "VALUES (?,?,?,?,?)",
+                        (task_id, session_id, worker_id, expires, token),
+                    )
+                except sqlite3.IntegrityError:  # task leased to a different session
+                    return None
+                return token
+            holder, holder_expires = row
+            if holder != worker_id and holder_expires > stamp:  # live lease, someone else
                 return None
+            # Expired (or ours): renew with a NEW token, which fences the old holder.
+            self.db.execute(
+                "UPDATE leases SET worker_id = ?, expires_at = ?, token = ? "
+                "WHERE task_id = ? AND session_id = ?",
+                (worker_id, expires, token, task_id, session_id),
+            )
             return token
-        holder, holder_expires = row
-        if holder != worker_id and holder_expires > stamp:  # live lease, someone else
-            return None
-        # Expired (or ours): renew with a NEW token, which fences the old holder.
-        self.db.execute(
-            "UPDATE leases SET worker_id = ?, expires_at = ?, token = ? "
-            "WHERE task_id = ? AND session_id = ?",
-            (worker_id, expires, token, task_id, session_id),
-        )
-        return token
 
     def lease_valid(self, task_id: int, session_id: str, token: str, now: str | None = None) -> bool:
         from datetime import datetime, timezone
@@ -321,24 +347,25 @@ class Ledger:
         """
         if not request_key:
             raise ValueError("request_key is required")
-        row = self.db.execute(
-            "SELECT job_id, request_hash FROM jobs WHERE session_id = ? AND request_key = ?",
-            (session_id, request_key),
-        ).fetchone()
-        if row is not None:
-            existing, stored_hash = row
-            if stored_hash != request_hash:
-                raise ValueError("request key reused for different inputs")
-            return self.job(existing), False
-        self.start_job(job_id, session_id, task_id, action, request_key, request_hash)
-        return self.job(job_id), True
+        with self._lock:
+            row = self.db.execute(
+                "SELECT job_id, request_hash FROM jobs WHERE session_id = ? AND request_key = ?",
+                (session_id, request_key),
+            ).fetchone()
+            if row is not None:
+                existing, stored_hash = row
+                if stored_hash != request_hash:
+                    raise ValueError("request key reused for different inputs")
+                return self.job(existing), False
+            self.start_job(job_id, session_id, task_id, action, request_key, request_hash)
+            return self.job(job_id), True
 
     def request_cancel(self, job_id: str, reason: str = "") -> None:
         """Record the request first; it is acknowledged separately by the worker."""
         current = self.job(job_id)
         if current is None:
             raise KeyError(job_id)
-        if current["status"] in ("verified", "failed", "cancelled"):
+        if current["status"] in ("verified", "failed", "cancelled", "prepared"):
             raise ValueError(f"job {job_id} is {current['status']}; nothing to cancel")
         if current["status"] != "cancel_requested":
             self.update_job(job_id, status="cancel_requested", step=reason or "cancel requested")
