@@ -64,6 +64,17 @@ def test_definition_is_content_addressed():
     assert definition().content_digest() != definition(max_frames=99).content_digest()
 
 
+# P2: canonical inputs produce the same digest regardless of key order -------
+def test_canonical_input_digest_is_order_independent():
+    import json
+
+    from sentinel.core.schemas import digest
+
+    a = json.dumps({"b": 1, "a": 2, "nested": {"z": 3, "y": [1, 2]}})
+    b = json.dumps({"a": 2, "nested": {"y": [1, 2], "z": 3}, "b": 1})
+    assert digest(json.loads(a)) == digest(json.loads(b))
+
+
 # Supervisor replication ------------------------------------------------
 def test_replicas_scale_up_on_queue_age_and_stay_bounded():
     d = replica_target(queued=1, queue_age_s=45, current=0, max_replicas=4)

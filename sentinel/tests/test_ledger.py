@@ -54,14 +54,16 @@ def test_approval_is_bound_to_content(tmp_path):
     ledger = Ledger(tmp_path / "l.db")
     item = {"object_id": "o1", "frame_idx": 0, "label_id": 1, "bbox_xyxy": [1, 1, 5, 5]}
     ledger.stage("s1", item)
-    bound = ledger.approve("o1", "s1")
-    assert ledger.approval("o1", "s1") == {"payload_digest": bound}
+    bound = ledger.approve("o1", "s1", base_revision="rev-1")
+    live = ledger.approval("o1", "s1")
+    assert live["payload_digest"] == bound["payload_digest"]
+    assert (live["base_revision"], live["nonce"]) == ("rev-1", bound["nonce"])
     with pytest.raises(ValueError):  # cannot approve twice
-        ledger.approve("o1", "s1")
+        ledger.approve("o1", "s1", base_revision="rev-1")
     ledger.stage("s1", {**item, "object_id": "o2"})
     with pytest.raises(ValueError):  # only staged proposals can be approved
         ledger.set_state("o2", "s1", "rejected")
-        ledger.approve("o2", "s1")
+        ledger.approve("o2", "s1", base_revision="rev-1")
     ledger.close()
 
 
@@ -140,3 +142,67 @@ def test_illegal_job_transitions_are_rejected(ledger):
     with pytest.raises(ValueError):
         ledger.update_job("j2", status="running")  # terminal states stay terminal
     assert ledger.job("j2")["error"] == "worker crashed"
+
+
+# P4: idempotent submission ------------------------------------------------
+def test_submission_is_idempotent(ledger):
+    first, created = ledger.submit_job("j1", "s1", 3, "refine", "key-1", "hash-a")
+    assert created and first["job_id"] == "j1"
+    again, created = ledger.submit_job("j2", "s1", 3, "refine", "key-1", "hash-a")
+    assert not created and again["job_id"] == "j1"  # same job, no duplicate
+    with pytest.raises(ValueError, match="different inputs"):
+        ledger.submit_job("j3", "s1", 3, "refine", "key-1", "hash-b")
+    assert ledger.job("j2") is None and ledger.job("j3") is None
+
+
+# P4: cancellation is requested, then acknowledged separately --------------
+def test_cancellation_requires_acknowledgement(ledger):
+    ledger.start_job("j1", "s1", 3, "refine")
+    ledger.request_cancel("j1", "annotator pressed stop")
+    assert ledger.job("j1")["status"] == "cancel_requested"  # not yet cancelled
+    with pytest.raises(ValueError):
+        ledger.update_job("j1", status="verified")  # cannot skip to verified while cancelling
+    ledger.acknowledge_cancel("j1", "cancelled")
+    assert ledger.job("j1")["status"] == "cancelled"
+    with pytest.raises(ValueError):  # terminal: cannot be cancelled twice
+        ledger.request_cancel("j1")
+
+
+# P5: approval expires and is single-use ------------------------------------
+def test_approval_expires(ledger):
+    ledger.stage("s1", prop())
+    ledger.approve("o1", "s1", base_revision="rev-1", ttl_seconds=1)
+    row = ledger.db.execute("SELECT expires_at FROM proposals WHERE object_id='o1'").fetchone()
+    ledger.db.execute("UPDATE proposals SET expires_at = '2000-01-01T00:00:00+00:00' WHERE object_id='o1'")
+    assert ledger.approval("o1", "s1") is None  # expired: not live
+    assert row[0]
+
+
+def test_approval_is_consumed_once(ledger):
+    ledger.stage("s1", prop())
+    ledger.approve("o1", "s1", base_revision="rev-1")
+    ledger.consume_approval("o1", "s1")
+    assert ledger.approval("o1", "s1") is None
+    with pytest.raises(KeyError):  # a replayed commit cannot reuse it
+        ledger.consume_approval("o1", "s1")
+
+
+def test_existing_database_is_migrated(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.executescript(
+        "CREATE TABLE proposals (object_id TEXT, session_id TEXT, frame_idx INTEGER, payload TEXT,"
+        " state TEXT, server_shape_ids TEXT DEFAULT '[]', payload_digest TEXT,"
+        " PRIMARY KEY (object_id, session_id));"
+        "CREATE TABLE jobs (job_id TEXT PRIMARY KEY, session_id TEXT, task_id INTEGER, action TEXT,"
+        " status TEXT, step TEXT DEFAULT '', checkpoint TEXT, error TEXT, receipt TEXT);"
+    )
+    old.close()
+    ledger = Ledger(path)  # must add the new columns, not lose the old data
+    props = {row[1] for row in ledger.db.execute("PRAGMA table_info(proposals)")}
+    jobs = {row[1] for row in ledger.db.execute("PRAGMA table_info(jobs)")}
+    assert {"approval_nonce", "expires_at", "base_revision"} <= props
+    assert {"request_key", "request_hash"} <= jobs
+    ledger.close()

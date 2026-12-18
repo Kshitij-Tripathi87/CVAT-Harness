@@ -30,9 +30,11 @@ CREATE TABLE IF NOT EXISTS proposals (
         ('staged', 'approved', 'written', 'unreconciled', 'reconciled', 'rolled_back', 'rejected', 'conflict')),
     server_shape_ids TEXT NOT NULL DEFAULT '[]',
     payload_digest TEXT,
+    approval_nonce TEXT,
+    expires_at TEXT,
+    base_revision TEXT,
     PRIMARY KEY (object_id, session_id)
 );
-CREATE INDEX IF NOT EXISTS idx_proposals_state ON proposals (state);
 CREATE TABLE IF NOT EXISTS leases (
     task_id INTEGER PRIMARY KEY,
     session_id TEXT NOT NULL UNIQUE,
@@ -47,16 +49,23 @@ CREATE TABLE IF NOT EXISTS jobs (
     action TEXT NOT NULL,
     status TEXT NOT NULL
         CHECK (status IN ('running', 'clarification', 'prepared', 'verified',
-                          'reconciliation', 'failed', 'cancelled')),
+                          'reconciliation', 'failed', 'cancel_requested', 'cancelled')),
     step TEXT NOT NULL DEFAULT '',
     checkpoint TEXT,
     error TEXT,
     receipt TEXT,
+    request_key TEXT,
+    request_hash TEXT,
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
     updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
+"""
+
+INDEXES = """
+CREATE INDEX IF NOT EXISTS idx_proposals_state ON proposals (state);
 CREATE INDEX IF NOT EXISTS idx_jobs_session ON jobs (session_id);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs (status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_jobs_idem ON jobs (session_id, request_key);
 """
 
 # ``conflict``: the server copy no longer matches what was written (a human
@@ -72,7 +81,20 @@ class Ledger:
         self.db = sqlite3.connect(self.path, isolation_level=None)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
-        self.db.executescript(SCHEMA)
+        self._migrate()
+        self.db.executescript(INDEXES)
+
+    def _migrate(self) -> None:
+        """Bring an existing database up to the current schema (additive only)."""
+        self.db.executescript(SCHEMA)  # CREATE TABLE IF NOT EXISTS won't touch legacy rows
+        have = {row[1] for row in self.db.execute("PRAGMA table_info(proposals)")}
+        for column in ("approval_nonce", "expires_at", "base_revision"):
+            if column not in have:
+                self.db.execute(f"ALTER TABLE proposals ADD COLUMN {column} TEXT")
+        jobs = {row[1] for row in self.db.execute("PRAGMA table_info(jobs)")}
+        for column in ("request_key", "request_hash"):
+            if column not in jobs:
+                self.db.execute(f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
 
     def close(self) -> None:
         self.db.close()
@@ -111,14 +133,20 @@ class Ledger:
         if cur.rowcount != 1:
             raise KeyError(f"no proposal {object_id} in session {session_id}")
 
-    # -- approval bound to content ---------------------------------------
-    def approve(self, object_id: str, session_id: str) -> str:
-        """Approve the exact staged content and return its digest.
+    # -- approval bound to content, revision, expiry and a one-use nonce --
+    def approve(self, object_id: str, session_id: str, base_revision: str,
+                ttl_seconds: int = 900) -> dict:
+        """Approve the exact staged content against a base annotation revision.
 
-        The digest covers everything the proposal would write (label, geometry,
-        frame, attributes), so changing any of it after approval changes the
-        digest and invalidates the approval.
+        Returns the approval record: payload digest, base revision, one-use
+        nonce and expiry. Changing the proposal content, the CVAT revision or
+        waiting past expiry invalidates it. The nonce is consumed on commit.
         """
+        import uuid
+        from datetime import datetime, timedelta, timezone
+
+        if ttl_seconds <= 0:
+            raise ValueError("approval must expire")
         row = self.db.execute(
             "SELECT payload, state FROM proposals WHERE object_id = ? AND session_id = ?",
             (object_id, session_id),
@@ -129,20 +157,43 @@ class Ledger:
         if state != "staged":
             raise ValueError(f"proposal {object_id} is {state}, not staged")
         payload_digest = digest(json.loads(payload))
+        nonce = uuid.uuid4().hex
+        expires_at = (datetime.now(timezone.utc) + timedelta(seconds=ttl_seconds)).isoformat()
         self.db.execute(
-            "UPDATE proposals SET state = 'approved', payload_digest = ? "
+            "UPDATE proposals SET state = 'approved', payload_digest = ?, base_revision = ?, "
+            "approval_nonce = ?, expires_at = ? "
             "WHERE object_id = ? AND session_id = ?",
-            (payload_digest, object_id, session_id),
+            (payload_digest, base_revision, nonce, expires_at, object_id, session_id),
         )
-        return payload_digest
+        return {"payload_digest": payload_digest, "base_revision": base_revision,
+                "nonce": nonce, "expires_at": expires_at}
 
     def approval(self, object_id: str, session_id: str) -> dict | None:
-        """The approved payload digest, or None if this proposal is not approved."""
+        """The live approval record, or None if it is absent or expired."""
+        from datetime import datetime, timezone
+
         row = self.db.execute(
-            "SELECT payload_digest FROM proposals WHERE object_id = ? AND session_id = ? AND state = 'approved'",
+            "SELECT payload_digest, base_revision, approval_nonce, expires_at FROM proposals "
+            "WHERE object_id = ? AND session_id = ? AND state = 'approved'",
             (object_id, session_id),
         ).fetchone()
-        return {"payload_digest": row[0]} if row else None
+        if row is None:
+            return None
+        payload_digest, base_revision, nonce, expires_at = row
+        if expires_at is None or expires_at <= datetime.now(timezone.utc).isoformat():
+            return None
+        return {"payload_digest": payload_digest, "base_revision": base_revision,
+                "nonce": nonce, "expires_at": expires_at}
+
+    def consume_approval(self, object_id: str, session_id: str) -> None:
+        """Use up the approval: a second commit with the same approval is denied."""
+        cur = self.db.execute(
+            "UPDATE proposals SET state = 'written', approval_nonce = NULL "
+            "WHERE object_id = ? AND session_id = ? AND state = 'approved'",
+            (object_id, session_id),
+        )
+        if cur.rowcount != 1:
+            raise KeyError(f"no live approval for {object_id}")
 
     def rows(self, session_id: str, state: str | None = None) -> list[dict]:
         sql = "SELECT payload, state, server_shape_ids FROM proposals WHERE session_id = ?"
@@ -243,32 +294,75 @@ class Ledger:
     # Statuses match docs/agent-operating-design.md, so the user-facing
     # status always has a stored record behind it (checkpoint, receipt, ...).
     _TRANSITIONS = {
-        "running": {"prepared", "clarification", "reconciliation", "failed", "cancelled"},
-        "prepared": {"verified", "reconciliation", "failed", "cancelled"},
-        "clarification": {"running", "cancelled", "failed"},
+        "running": {"prepared", "clarification", "reconciliation", "failed", "cancel_requested", "cancelled"},
+        "prepared": {"verified", "reconciliation", "failed", "cancel_requested", "cancelled"},
+        "clarification": {"running", "cancel_requested", "cancelled", "failed"},
+        "cancel_requested": {"cancelled", "prepared", "failed"},
         "reconciliation": {"verified", "failed"},
         "verified": set(),
         "failed": set(),
         "cancelled": set(),
     }
 
-    def start_job(self, job_id: str, session_id: str, task_id: int, action: str) -> None:
+    def start_job(self, job_id: str, session_id: str, task_id: int, action: str,
+                  request_key: str | None = None, request_hash: str | None = None) -> None:
         self.db.execute(
-            "INSERT INTO jobs (job_id, session_id, task_id, action, status) "
-            "VALUES (?,?,?,?,'running')",
-            (job_id, session_id, task_id, action),
+            "INSERT INTO jobs (job_id, session_id, task_id, action, status, request_key, request_hash) "
+            "VALUES (?,?,?,?,'running',?,?)",
+            (job_id, session_id, task_id, action, request_key, request_hash),
         )
+
+    def submit_job(self, job_id: str, session_id: str, task_id: int, action: str,
+                   request_key: str, request_hash: str) -> tuple[dict, bool]:
+        """Idempotent submission. Returns (job, created).
+
+        The same key with the same content returns the original job; the same
+        key with different content is a conflict, never a second job.
+        """
+        if not request_key:
+            raise ValueError("request_key is required")
+        row = self.db.execute(
+            "SELECT job_id, request_hash FROM jobs WHERE session_id = ? AND request_key = ?",
+            (session_id, request_key),
+        ).fetchone()
+        if row is not None:
+            existing, stored_hash = row
+            if stored_hash != request_hash:
+                raise ValueError("request key reused for different inputs")
+            return self.job(existing), False
+        self.start_job(job_id, session_id, task_id, action, request_key, request_hash)
+        return self.job(job_id), True
+
+    def request_cancel(self, job_id: str, reason: str = "") -> None:
+        """Record the request first; it is acknowledged separately by the worker."""
+        current = self.job(job_id)
+        if current is None:
+            raise KeyError(job_id)
+        if current["status"] in ("verified", "failed", "cancelled"):
+            raise ValueError(f"job {job_id} is {current['status']}; nothing to cancel")
+        if current["status"] != "cancel_requested":
+            self.update_job(job_id, status="cancel_requested", step=reason or "cancel requested")
+
+    def acknowledge_cancel(self, job_id: str, outcome: str) -> None:
+        """The worker's actual outcome. Only an ack of a cancelled job says cancelled."""
+        if outcome not in ("cancelled", "prepared", "failed"):
+            raise ValueError(f"bad cancellation outcome {outcome}")
+        current = self.job(job_id)
+        if current is None or current["status"] != "cancel_requested":
+            raise ValueError(f"no cancellation pending for {job_id}")
+        self.update_job(job_id, status=outcome)
 
     def job(self, job_id: str) -> dict | None:
         row = self.db.execute(
-            "SELECT job_id, session_id, task_id, action, status, step, checkpoint, error, receipt "
+            "SELECT job_id, session_id, task_id, action, status, step, checkpoint, error, receipt, "
+            "request_key, request_hash "
             "FROM jobs WHERE job_id = ?",
             (job_id,),
         ).fetchone()
         if row is None:
             return None
         keys = ("job_id", "session_id", "task_id", "action", "status", "step",
-                "checkpoint", "error", "receipt")
+                "checkpoint", "error", "receipt", "request_key", "request_hash")
         return {k: (json.loads(v) if k in ("checkpoint", "receipt") and v else v)
                 for k, v in zip(keys, row)}
 

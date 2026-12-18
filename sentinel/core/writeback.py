@@ -81,29 +81,37 @@ class MutationService:
         self.ledger = ledger
         self.session_id = session_id
 
-    def approve(self, object_id: str) -> str:
-        """Human approval of the exact staged content; returns the bound digest."""
-        return self.ledger.approve(object_id, self.session_id)
+    def approve(self, object_id: str, base_revision: str, ttl_seconds: int = 900) -> dict:
+        """Human approval bound to content, CVAT revision and an expiry."""
+        return self.ledger.approve(object_id, self.session_id, base_revision, ttl_seconds)
 
-    def _approval_problem(self, item: dict) -> str:
+    def _approval_problem(self, item: dict, current_revision: str | None) -> str:
         approval = self.ledger.approval(item["object_id"], self.session_id)
         if approval is None:
-            return f"proposal {item['object_id']} was not approved"
+            return f"proposal {item['object_id']} has no live approval (absent or expired)"
         if approval["payload_digest"] != digest(item):
             return f"proposal {item['object_id']} changed after approval"
+        if current_revision is not None and approval["base_revision"] != current_revision:
+            return f"proposal {item['object_id']} approved against a stale revision"
         return ""
 
-    def commit(self, approved: list[dict], before_state: dict) -> WriteResult:
+    def commit(self, approved: list[dict], before_state: dict,
+               current_revision: str | None = None) -> WriteResult:
+        """Apply approved changes. ``current_revision`` is the live CVAT revision
+        (e.g. digest of read_annotations); a mismatch is a preflight conflict:
+        nothing is written and no nonce is consumed."""
         if not approved:
             return WriteResult(0, True, "nothing to write")
         if not self.ledger.can_write(self.session_id):
             return WriteResult(0, False, "unreconciled write pending; reconcile first")
         for item in approved:
-            problem = self._approval_problem(item)
+            problem = self._approval_problem(item, current_revision)
             if problem:
                 return WriteResult(0, False, problem)
 
         shapes = [_shape_from(item) for item in approved]
+        for item in approved:  # single use: consumed before the write is dispatched
+            self.ledger.consume_approval(item["object_id"], self.session_id)
         intent = MutationIntent(
             session_id=self.session_id,
             task_id=self.adapter.target.task_id,

@@ -24,7 +24,7 @@ def item(oid="o1", frame=0, label=1, box=(1, 1, 5, 5)):
 
 def approve(svc, ledger, oid="o1", staged=None):
     ledger.stage("s1", staged or {"object_id": oid, "frame_idx": 0, "label_id": 1, "bbox_xyxy": [1, 1, 5, 5]})
-    return svc.approve(oid)
+    return svc.approve(oid, base_revision="rev-1")
 
 
 def test_commit_requires_approval(env):
@@ -54,6 +54,32 @@ def test_content_change_after_approval_invalidates_it(env, change):
     r = svc.commit([{**item(), **change}], {})
     assert not r.reconciled and "changed after approval" in r.reason
     assert task.shapes == []
+
+
+# P5: approval is bound to the base CVAT revision ---------------------------
+def test_stale_revision_is_a_preflight_conflict(env):
+    _, ledger, svc, task = env
+    approve(svc, ledger)
+    r = svc.commit([item()], {}, current_revision="rev-2")  # approved against rev-1
+    assert not r.reconciled and "stale revision" in r.reason
+    assert task.shapes == []  # nothing written, nonce not consumed
+    assert ledger.approval("o1", "s1") is not None
+
+
+def test_approval_nonce_is_single_use(env):
+    _, ledger, svc, task = env
+    approve(svc, ledger)
+    assert svc.commit([item()], {}, current_revision="rev-1").reconciled
+    r = svc.commit([item()], {}, current_revision="rev-1")  # replay must fail
+    assert not r.reconciled and "no live approval" in r.reason
+    assert len(task.shapes) == 1  # no duplicate write
+
+
+def test_matching_revision_commits(env):
+    _, ledger, svc, task = env
+    approve(svc, ledger)
+    r = svc.commit([item()], {}, current_revision="rev-1")
+    assert r.reconciled and task.shapes
 
 
 # Priority 2: readback compares content, not just ids -----------------------
@@ -112,7 +138,7 @@ def test_partial_ids_are_unreconciled(env):
     _, ledger, svc, _ = env
     approve(svc, ledger, "o1")
     ledger.stage("s1", {"object_id": "o2", "frame_idx": 0, "label_id": 1, "bbox_xyxy": [6, 6, 9, 9]})
-    svc.approve("o2")
+    svc.approve("o2", base_revision="rev-1")
     svc.adapter.write_shapes = lambda shapes: [777]
     r = svc.commit([item(), item("o2", box=(6, 6, 9, 9))], {})
     assert not r.reconciled and "1 ids for 2 shapes" in r.reason

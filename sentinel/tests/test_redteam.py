@@ -58,7 +58,7 @@ def test_g5_g6_lost_response_then_blocked(tmp_path):
     svc = MutationService(adapter, ledger, "s1")
     item = {"object_id": "o1", "frame_idx": 0, "label_id": 1, "bbox_xyxy": [1, 1, 5, 5]}
     ledger.stage("s1", item)
-    svc.approve("o1")
+    svc.approve("o1", base_revision="rev-1")
     adapter.write_shapes = lambda shapes: (_ for _ in ()).throw(TimeoutError("reset"))
     r1 = svc.commit([item], {})
     assert not r1.reconciled
