@@ -19,7 +19,7 @@ Source inventory streams files in 1 MiB chunks. Limits are 100,000 frames, 256 M
 
 ## HTTP contract
 
-Use the local endpoint on port 8000. Each person has their own token: set HARNESS_TOKENS in .env as comma-separated user:token entries (at least 32 characters per token), and send it as an Authorization bearer token to POST /v1/runs and GET /v1/runs/{id}. The profile's user_id binds a deployment to one user and organization; any other authenticated user is refused with 403. POST accepts JSON in the form of tests/sequence.json and requires an Idempotency-Key with 1–80 ASCII letters, digits, underscores or hyphens. The server owns the project scope. Use a new key when the request, profile, code or version changes. Revoke a token by removing its entry.
+Use the local endpoint on port 8000. The first run of `python deploy/bootstrap.py` creates a private `.env` (mode 0600) with a random `local:<token>` entry in `HARNESS_TOKENS`; each checkout gets a different token. For additional people, add one unique `user:token` pair per person, comma-separated, with tokens of at least 32 characters. Send each person's token as an Authorization bearer token to POST /v1/runs and GET /v1/runs/{id}. Do not share the local token or commit `.env`. The profile's user_id binds a deployment to one user and organization; any other authenticated user is refused with 403. POST accepts JSON in the form of tests/sequence.json and requires an Idempotency-Key with 1–80 ASCII letters, digits, underscores or hyphens. The server owns the project scope. Use a new key when the request, profile, code or version changes. Revoke a token by removing its entry.
 
 | Outcome | Action |
 |---|---|
