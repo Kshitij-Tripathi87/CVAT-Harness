@@ -48,6 +48,8 @@ jobs:
       - run: python -m harness.sample --output runs/full
       - run: python -m spikes.verify_masks runs/full/annotations.xml
       - run: python deploy/bootstrap.py
+      - name: Provision an ephemeral CI-only harness identity
+        run: printf 'HARNESS_TOKENS=ci:%s\\n' \"$(openssl rand -hex 32)\" >> \"$GITHUB_ENV\"
       - run: docker compose config --quiet
       - run: docker compose up --build --detach
       - run: |
