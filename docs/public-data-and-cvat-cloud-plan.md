@@ -122,6 +122,6 @@ No automatic attribute-definition approval or autonomous modification of human-o
 - LLVIP dataset and license: https://bupt-ai-cz.github.io/LLVIP/
 - PandaSet: https://pandaset.org/ref-thinkautonomous.html
 - BDD100K license: https://github.com/bdd100k/bdd100k/blob/master/doc/source/license.rst
-- MOTChallenge evaluation: https://github.com/kinzhang/TrackEval
+- MOTChallenge evaluation: https://github.com/JonathonLuiten/TrackEval
 
 **Evidence status:** This document records project direction and a qualification plan. It does not claim that datasets have been downloaded, models trained, a CVAT Cloud account connected, or any live Cloud write tested.
