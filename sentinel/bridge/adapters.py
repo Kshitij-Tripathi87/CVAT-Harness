@@ -1,11 +1,9 @@
 """Edition adapters over the official cvat-sdk surface.
 
-The core never branches on edition: it asks for a capability and either gets
-it or a typed ``CapabilityUnavailable``. The real client is injected (the
-cvat-sdk ``Client``), so these classes are contract-testable with a fake.
-
-Both editions share the same REST operations. Enterprise adds organization
-scoping, SSO-backed tokens and native quality reports.
+Core annotation operations use the shared CVAT task API. Edition-specific
+capabilities are isolated here; organization-scoped tasks must always carry an
+explicit organization_id so a hosted account cannot accidentally resolve a
+same-numbered task in another workspace.
 """
 
 from __future__ import annotations
@@ -55,11 +53,17 @@ class _BaseAdapter:
         self._task = client.tasks.retrieve(target.task_id)
         if getattr(self._task, "project_id", target.project_id) != target.project_id:
             raise ValueError("task does not belong to the requested project")
-        if self.edition == "enterprise":
-            if getattr(self._task, "organization", None) != target.organization_id:
-                raise ValueError("task organization mismatch")
-        elif getattr(self._task, "organization", None) is not None:
-            raise ValueError("community adapter cannot serve an organization-scoped task")
+
+        task_org = getattr(self._task, "organization", None)
+        if target.organization_id is not None:
+            if task_org != target.organization_id:
+                raise ValueError("task organization does not match the requested organization")
+        elif task_org is not None:
+            raise ValueError(
+                f"{self.edition} task is organization-scoped; provide organization_id explicitly"
+            )
+        if self.edition == "community" and task_org is not None:
+            raise ValueError("Community CVAT cannot serve an organization-scoped task")
 
     def preflight(self) -> CapabilityReport:
         about = self.client.server_api.get_about() if hasattr(self.client, "server_api") else None
@@ -111,6 +115,18 @@ class CommunityAdapter(_BaseAdapter):
     edition = "community"
 
 
+class OnlineAdapter(_BaseAdapter):
+    """CVAT Online/Cloud adapter for the shared annotation API.
+
+    The actual account plan and token permissions still need a live preflight;
+    these flags describe documented Online product capabilities, not the
+    permissions granted to a particular token.
+    """
+
+    edition = "online"
+    _caps = {"organizations": True, "sso": False, "quality_control": True, "cloud_storage": True}
+
+
 class EnterpriseAdapter(_BaseAdapter):
     edition = "enterprise"
     _caps = {"organizations": True, "sso": True, "quality_control": True, "cloud_storage": True}
@@ -122,4 +138,9 @@ class EnterpriseAdapter(_BaseAdapter):
 
 def adapter_for(client, target: CvatTarget) -> CvatAdapter:
     """The only place edition choice is made."""
-    return CommunityAdapter(client, target) if target.edition == "community" else EnterpriseAdapter(client, target)
+    adapters = {
+        "community": CommunityAdapter,
+        "online": OnlineAdapter,
+        "enterprise": EnterpriseAdapter,
+    }
+    return adapters[target.edition](client, target)
