@@ -50,7 +50,7 @@ jobs:
       - run: python deploy/bootstrap.py
       - name: Provision an ephemeral CI-only harness identity
         run: |
-          printf 'HARNESS_TOKENS=ci:%s\n' "$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          printf 'HARNESS_TOKENS=local:%s\n' "$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - run: docker compose config --quiet
       - run: docker compose up --build --detach
       - run: |
