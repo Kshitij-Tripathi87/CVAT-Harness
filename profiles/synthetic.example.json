@@ -1,6 +1,6 @@
 {
   "schema_version": "profile.v1",
-  "user_id": "anonymous",
+  "user_id": "local",
   "organization": "local",
   "project": "synthetic",
   "ontology_revision": "example-v1",
