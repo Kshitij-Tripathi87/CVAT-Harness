@@ -11,6 +11,7 @@
           <RegistryValue Root="HKCU" Key="Software\CVATHarness\Inspection" Name="Installed" Type="integer" Value="1" KeyPath="yes"/>
           <Shortcut Id="Launch" Directory="ProgramMenuFolder" Name="CVAT Harness Inspection" Target="[#TrayExe]" WorkingDirectory="INSTALLDIR"/>
           <Shortcut Id="Login" Directory="StartupFolder" Name="CVAT Harness Inspection" Target="[#TrayExe]" WorkingDirectory="INSTALLDIR"/>
+          <RemoveFolder Id="CleanEmptyPrograms" Directory="ProgramsDir" On="uninstall"/>
           <RemoveFolder Id="CleanApp" Directory="INSTALLDIR" On="uninstall"/>
         </Component>
         <Directory Id="ExtensionDir" Name="extension"><Component Id="Browser" Guid="588CE748-B0D5-4614-9464-E58A0DC14FA8">
