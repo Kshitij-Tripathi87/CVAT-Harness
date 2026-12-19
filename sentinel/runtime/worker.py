@@ -102,8 +102,7 @@ class StageWorker:
                 lease,
                 "UNKNOWN_STAGE",
                 f"no handler registered for stage {lease.stage}",
-                now=now,
-            )
+                now=current_time,            )
             return True
 
         heartbeat_stop = Event()
