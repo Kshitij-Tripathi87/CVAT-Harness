@@ -74,10 +74,11 @@ class SqsOutboxDispatcher:
                             """
                             UPDATE harness_outbox
                             SET publish_attempts=publish_attempts+1,
+                                available_at=%s,
                                 last_error_code='QUEUE_URL_NOT_CONFIGURED'
                             WHERE outbox_id=%s
                             """,
-                            (outbox_id,),
+                            (current + self.max_backoff_seconds, outbox_id),
                         )
                         failed += 1
                         continue
