@@ -231,10 +231,14 @@
     if(busy||!seed||rec?.state==="recording"||mic.disabled)return;
     busy=true;stopping=false;el("#stop").disabled=false;el("#run").disabled=true;mic.disabled=true;
     try{
-      const command=el("#cmd").value||job.command, token=el("#token").value;
+      const command=el("#cmd").value, token=el("#token").value;
       if(!token)throw Error("Enter the worker token first");
-      if(command.trim().toLowerCase().replace(/\.$/,"")!==job.command)
-        throw Error("Supported command: "+job.command);
+      if(!command.trim())throw Error("Enter or record a command first.");
+      const plan=await call({type:"command",token,spec:{job:jobKey,seed,frame:job.frame_start,command}});
+      if(plan.action!=="track_preview"||plan.job!==jobKey||
+         JSON.stringify(plan.seed)!==JSON.stringify(seed)||
+         plan.frame_start!==job.frame_start||plan.frame_end!==job.frame_end-1)
+        throw Error(plan.message||"The command could not be validated.");
       if(runId){
         const prior=await call({type:"status",token,run_id:runId});
         if(prior.status==="paused")await call({type:"resume",token,run_id:runId});
