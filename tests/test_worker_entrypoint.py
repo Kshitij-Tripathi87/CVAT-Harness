@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from sentinel.runtime.aws.worker_entrypoint import AwsWorkerSettings
+from sentinel.runtime.local.worker_entrypoint import LocalWorkerSettings
 
 
 def base_env():
@@ -59,3 +60,29 @@ def test_region_and_kms_key_are_mandatory():
     env.pop("PVH_S3_KMS_KEY_ID")
     with pytest.raises(ValueError, match="PVH_S3_KMS_KEY_ID"):
         AwsWorkerSettings.from_env(env)
+
+
+def test_local_worker_profile_defaults_to_cpu_no_cloud_configuration():
+    settings = LocalWorkerSettings.from_env({
+        "PVH_LOCAL_STATE_DIR": "/tmp/cvat-harness-local",
+        "PVH_WORKER_ID": "offline-cpu",
+    })
+    assert settings.worker_id == "offline-cpu"
+    assert "cpu" in settings.capabilities
+    assert "vision.optical-flow" in settings.capabilities
+    assert str(settings.state_dir) == "/tmp/cvat-harness-local"
+    assert settings.sam3_image_checkpoint is None
+
+
+def test_local_sam_profile_requires_explicit_gpu_capabilities():
+    with pytest.raises(ValueError, match="advertise gpu and cuda"):
+        LocalWorkerSettings.from_env({
+            "PVH_WORKER_CAPABILITIES": "cpu,vision.sam3.image",
+        })
+
+
+def test_local_sam_image_and_video_are_separate_vram_profiles():
+    with pytest.raises(ValueError, match="separate local worker profiles"):
+        LocalWorkerSettings.from_env({
+            "PVH_WORKER_CAPABILITIES": "cpu,gpu,cuda,vision.sam3.image,vision.sam3.video",
+        })
