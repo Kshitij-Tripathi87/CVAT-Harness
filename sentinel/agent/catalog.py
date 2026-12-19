@@ -62,14 +62,25 @@ class AgentAvailability:
     status: str
     available: bool
     missing_tools: tuple[str, ...]
+    missing_runtime_capabilities: tuple[str, ...]
+    missing_model_roles: tuple[str, ...]
     reason: str
 
 
 class AgentCatalog:
     """Engineer-owned allow-list over the backend ToolRegistry."""
 
-    def __init__(self, tools: ToolRegistry):
+    def __init__(
+        self,
+        tools: ToolRegistry,
+        *,
+        runtime_capabilities: frozenset[str] | None = None,
+        available_model_roles: frozenset[str] | None = None,
+    ):
         self.tools = tools
+        # None means "not probed yet"; an explicit empty set means "nothing available".
+        self.runtime_capabilities = runtime_capabilities
+        self.available_model_roles = available_model_roles
         self._releases: dict[str, AgentRelease] = {}
 
     def register(self, release: AgentRelease) -> None:
@@ -98,29 +109,34 @@ class AgentCatalog:
 
     def availability(self, agent_id: str) -> AgentAvailability:
         release = self.get(agent_id)
-        missing = tuple(name for name in release.tool_allowlist if name not in self.tools.names())
+        registered = set(self.tools.names())
+        missing = tuple(name for name in release.tool_allowlist if name not in registered)
+        missing_capabilities = (
+            tuple(name for name in release.required_runtime_capabilities if name not in self.runtime_capabilities)
+            if self.runtime_capabilities is not None else ()
+        )
+        missing_models = (
+            tuple(name for name in release.required_model_roles if name not in self.available_model_roles)
+            if self.available_model_roles is not None else ()
+        )
         if release.status != "enabled":
-            return AgentAvailability(
-                agent_id=agent_id,
-                status=release.status,
-                available=False,
-                missing_tools=missing,
-                reason="agent release is not enabled in this software build",
-            )
-        if missing:
-            return AgentAvailability(
-                agent_id=agent_id,
-                status=release.status,
-                available=False,
-                missing_tools=missing,
-                reason="one or more required tools are not registered",
-            )
+            reason = "agent release is not enabled in this software build"
+        elif missing:
+            reason = "one or more required tools are not registered"
+        elif missing_capabilities:
+            reason = "required runtime capabilities are unavailable"
+        elif missing_models:
+            reason = "one or more required model roles are not approved and available"
+        else:
+            reason = "registered tools and probed runtime requirements are available"
         return AgentAvailability(
             agent_id=agent_id,
             status=release.status,
-            available=True,
-            missing_tools=(),
-            reason="all required internal tools are registered",
+            available=(release.status == "enabled" and not missing and not missing_capabilities and not missing_models),
+            missing_tools=missing,
+            missing_runtime_capabilities=missing_capabilities,
+            missing_model_roles=missing_models,
+            reason=reason,
         )
 
     def list(self) -> list[AgentAvailability]:
@@ -302,9 +318,18 @@ def default_agent_releases() -> tuple[AgentRelease, ...]:
     )
 
 
-def build_agent_catalog(tools: ToolRegistry) -> AgentCatalog:
-    """Return the code-owned catalog; enabled agents must have complete tool wiring."""
-    catalog = AgentCatalog(tools)
+def build_agent_catalog(
+    tools: ToolRegistry,
+    *,
+    runtime_capabilities: frozenset[str] | None = None,
+    available_model_roles: frozenset[str] | None = None,
+) -> AgentCatalog:
+    """Return the code-owned catalog; runtime capabilities/models are probed separately."""
+    catalog = AgentCatalog(
+        tools,
+        runtime_capabilities=runtime_capabilities,
+        available_model_roles=available_model_roles,
+    )
     registered_tools = set(tools.names())
     for release in default_agent_releases():
         if release.status == "enabled" and not set(release.tool_allowlist).issubset(registered_tools):
