@@ -1,4 +1,7 @@
-const job = "https://app.cvat.ai/tasks/2845121/jobs/4840523";
+// Service worker: injects the HUD and relays its requests to the loopback worker.
+const CVAT_JOB = /^https:\/\/app\.cvat\.ai\/tasks\/\d+\/jobs\/\d+/;
+const WORKER = "http://127.0.0.1:8913";
+
 // Registered as a browser action so activeTab is granted by the user's gesture.
 function showJobStatus() {
   if (!/^\/tasks\/\d+\/jobs\/\d+\/?$/.test(location.pathname)) return;
@@ -13,7 +16,8 @@ function showJobStatus() {
   const section = document.createElement("section");
   section.style.cssText = "background:#17212a;color:white;border:1px solid #506371;border-radius:8px;padding:12px;max-width:300px;font:14px system-ui";
   const text = document.createElement("p");
-  text.textContent = "Job " + location.pathname.split("/").filter(Boolean).pop() + " · This job has no configured inspection worker.";
+  text.textContent = "Job " + location.pathname.split("/").filter(Boolean).pop() +
+    " · This job has no configured inspection worker.";
   const close = document.createElement("button");
   close.textContent = "Close";
   close.onclick = () => panel.remove();
@@ -28,19 +32,19 @@ function showJobStatus() {
     }
   }, 250);
 }
+
 chrome.action.onClicked.addListener(async tab => {
   if (!tab.url || tab.id == null) return;
-  const url = new URL(tab.url);
-  if (url.protocol !== "https:" || !/^\/tasks\/\d+\/jobs\/\d+\/?$/.test(url.pathname)) return;
-  const target = {tabId:tab.id};
-  if (url.origin + url.pathname === job) {
-    await chrome.scripting.executeScript({target,files:["panel.js"]});
+  const target = {tabId: tab.id};
+  if (CVAT_JOB.test(tab.url)) {
+    await chrome.scripting.executeScript({target, files: ["panel.js"]});
   } else {
-    await chrome.scripting.executeScript({target,func:showJobStatus});
+    await chrome.scripting.executeScript({target, func: showJobStatus});
   }
 });
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
-  if (sender.url?.split(/[?#]/)[0] !== job) return;
+  // Only the authorized CVAT job origin may talk to the loopback worker.
+  if (!CVAT_JOB.test(sender.url || "")) return;
   const id = msg.run_id;
   const routes = {submit: "run", speech: "speech"};
   if (/^[0-9a-f]{32}$/.test(id)) {

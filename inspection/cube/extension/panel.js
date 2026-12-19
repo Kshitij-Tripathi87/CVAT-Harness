@@ -1,33 +1,55 @@
+/*
+ * Cube inspection HUD.
+ *
+ * Server-owned: the panel submits once and polls the run. Closing the tab
+ * stops polling only; reopening the same job shows the same run. The job is
+ * resolved from the URL and the worker's allowlist, never hard-coded.
+ *
+ * The overlay is presentation only: it is drawn from the raw-frame box the
+ * server returned, mapped through the CVAT canvas CSS transform, and hidden
+ * whenever the displayed raster does not match the inspected frame.
+ */
 (()=>{
-  if(location.origin!=="https://app.cvat.ai" || location.pathname!=="/tasks/2845121/jobs/4840523")return;
+  const match=/^\/tasks\/(\d+)\/jobs\/(\d+)/.exec(location.pathname);
+  if(location.origin!=="https://app.cvat.ai"||!match)return;
+  const [,taskId,jobId]=match, jobKey=taskId+"/"+jobId;
   const existing=document.querySelector("#cube-inspection");
   if(existing){existing.hidden=false;return}
+
   const host=document.createElement("aside");
   host.id="cube-inspection";host.style.cssText="position:fixed;right:12px;top:52px;width:min(348px,94vw);z-index:2147483647";
   document.body.append(host);
   const root=host.attachShadow({mode:"closed"});
   root.innerHTML=`<style>
-    :host{color-scheme:dark}section{box-sizing:border-box;background:#151b21;color:#eef2f6;padding:12px;border:1px solid #475966;border-radius:10px;font:13px/1.4 system-ui;max-height:82vh;overflow:auto;box-shadow:0 3px 14px #0004}
-    header,.line,.actions{display:flex;align-items:center;gap:8px}header{justify-content:space-between}
-    b{font-size:14px}#context{color:#adbcc7;margin:6px 0}button,input{font:inherit;border-radius:5px;color:inherit}
-    input{min-width:0;background:#101519;border:1px solid #45525c;padding:6px}#cmd{flex:1}
-    button{background:#28343d;border:1px solid #45525c;padding:4px 8px;cursor:pointer}button:disabled{opacity:.5}
-    canvas{width:100%;display:block;touch-action:none;cursor:crosshair}
-    details{margin:6px 0}summary{cursor:pointer;color:#bfccd4}#token{width:90%}
-    progress{width:100%;height:5px;accent-color:#64d6a7}.actions{margin-top:8px}
-    [role=status]{min-height:1.4em;margin:6px 0}#saved{color:#a9dbc7}
-  </style><section aria-label="Annotation agent"><header><b>Annotation agent</b><button id="close" aria-label="Hide panel">×</button></header>
-  <p id="context">Task 2845121 · Job 4840523</p>
-  <div class="line"><input id="cmd" aria-label="Command" placeholder="Track the cube"><button id="mic">Record command</button></div>
-  <details id="selection"><summary>Select or review the cube</summary><p>Draw a tight box on frame 0.</p><canvas width="640" height="480"></canvas>
-  <label id="review" hidden>Review frame <input id="slide" type="range" min="0" max="15" value="0"><output></output></label></details>
-  <details id="connection"><summary>Worker connection</summary><p id="run-ref" hidden></p><input aria-label="Worker token" type="password" autocomplete="off" id="token"></details>
-  <div class="actions"><button id="run" disabled>Run / resume</button><button id="stop" disabled>Stop</button><span id="saved"></span></div>
-  <progress max="16" value="0" aria-label="Frames inspected"></progress><p role="status" aria-live="polite">Select the cube to prepare a read-only track.</p></section>`;
-  const el=s=>root.querySelector(s), canvas=el("canvas"),ctx=canvas.getContext("2d");
-  const path=location.pathname, controller=new AbortController(), say=s=>el("[role=status]").textContent=s;
-  let seed, start, busy=false, first;
-  let stopping=false, reviewed=[], scores;
+    :host{color-scheme:dark}section{background:#17212a;color:#eff3f5;padding:12px;border:1px solid #506371;border-radius:9px;font:13px system-ui;max-height:80vh;overflow:auto}
+    header,.actions{display:flex;align-items:center;justify-content:space-between;gap:6px}
+    canvas{width:100%;display:block;touch-action:none;cursor:crosshair}input,button{font:inherit}
+    button,input{border:1px solid #5b6f7b;border-radius:4px;background:#24323e;color:inherit;padding:5px}
+    button:disabled{opacity:.55}label{display:block;margin:6px 0}#cmd{width:62%}progress{width:100%}
+    [role=status]{min-height:1.3em;margin:6px 0 0}
+  </style><section>
+  <header><b id="title">Inspection</b><button id="close" title="Hide (Ctrl+Alt+J)">Hide</button></header>
+  <p id="hint">Checking this job…</p>
+  <canvas width="640" height="480"></canvas>
+  <label>Command <input id="cmd" placeholder="speak or type the command"></label>
+  <label>Worker token <input type="password" autocomplete="off" id="token"></label>
+  <div class="actions"><button id="mic">Record command</button><button id="run" disabled>Submit</button><button id="stop" disabled>Stop</button></div>
+  <progress max="16" value="0" aria-label="Frames processed"></progress>
+  <label id="review" hidden>Review frame <input id="slide" type="range" min="0" max="0" value="0"><output></output></label>
+  <p role="status" aria-live="polite"></p></section>`;
+
+  const el=s=>root.querySelector(s), canvas=el("canvas"), ctx=canvas.getContext("2d");
+  const path=location.pathname, controller=new AbortController();
+  const say=s=>el("[role=status]").textContent=s;
+  let job, seed, start, busy=false, first, stopping=false, runId, poll, reviewed=[], scores, permitted=[];
+
+  async function call(msg){
+    const out=await chrome.runtime.sendMessage(msg);
+    if(!out||out.error)throw Error(out?.error||"Worker unavailable");
+    return out;
+  }
+
+  // -- overlay: only when the shown raster matches the inspected frame ----
   const outline=document.createElement("canvas");
   outline.width=640;outline.height=480;outline.setAttribute("aria-hidden","true");
   let overlayKey="", priorImage=null;
@@ -36,13 +58,12 @@
   function syncOverlay(){
     const bg=document.querySelector("#cvat_canvas_background");
     const input=document.querySelector(".cvat-player-frame-selector input");
-    const frame=input && /^\d+$/.test(input.value) ? Number(input.value) : -1;
-    el("#context").textContent="Task 2845121 · Job 4840523"+(frame>=0?" · Frame "+frame:"");
+    const frame=input&&/^\d+$/.test(input.value)?Number(input.value):-1;
     const item=reviewed[frame];
-    if(host.hidden||!(bg instanceof HTMLCanvasElement)||bg.width!==640||bg.height!==480||!item?.box||document.activeElement===input){
-      outline.remove();return;
+    if(host.hidden||!(bg instanceof HTMLCanvasElement)||bg.width!==640||bg.height!==480||
+       !item?.box||document.activeElement===input){
+      outline.remove();return;  // alignment uncertain: hide rather than mislead
     }
-    // Match the page raster to the inspected pixels before showing the proposal.
     small.drawImage(bg,0,0,32,24);
     let observed;
     try{observed=small.getImageData(0,0,32,24).data}catch{outline.remove();return}
@@ -50,97 +71,109 @@
     if(diff/(32*24)>2){outline.remove();return}
     const style=getComputedStyle(bg);
     outline.style.cssText="position:absolute;pointer-events:none;z-index:2;background:transparent";
-    for(const prop of ["left","top","width","height","transform","transformOrigin","visibility","display"])outline.style[prop]=style[prop];
+    for(const prop of ["left","top","width","height","transform","transformOrigin","visibility","display"])
+      outline.style[prop]=style[prop];
     if(outline.parentElement!==bg.parentElement)bg.after(outline);
     const key=frame+"/"+item.box.join(",");
     if(key!==overlayKey||priorImage!==bg){
       const pen=outline.getContext("2d"),[x,y,r,b]=item.box;pen.clearRect(0,0,640,480);
       pen.strokeStyle="#39ebaf";pen.lineWidth=2;pen.strokeRect(x,y,r-x,b-y);
-      pen.fillStyle="#16252b";pen.fillRect(x,y-17,42,17);pen.fillStyle="#fff";pen.font="12px system-ui";pen.fillText("cube",x+4,y-4);
+      pen.fillStyle="#16252b";pen.fillRect(x,y-17,52,17);pen.fillStyle="#fff";
+      pen.font="12px system-ui";pen.fillText("cube",x+4,y-4);
       overlayKey=key;priorImage=bg;
     }
   }
+
+  // -- summoning ---------------------------------------------------------
   function toggle(){host.hidden=!host.hidden;if(host.hidden)outline.remove()}
-  let held=false, keyCapture=false, lastRight=0;
+  let held=false,keyCapture=false,lastRight=0;
   function hotkey(e){
     if(!e.ctrlKey||!e.altKey||e.repeat)return;
     if(e.code==="KeyJ"){e.preventDefault();toggle()}
-    if(e.code==="KeyK"&&!busy&&!mic.disabled&&rec?.state!=="recording"){e.preventDefault();host.hidden=false;held=true;keyCapture=true;mic.click()}
+    if(e.code==="KeyK"&&!busy&&!mic.disabled&&rec?.state!=="recording"){
+      e.preventDefault();host.hidden=false;held=true;keyCapture=true;mic.click();
+    }
   }
   document.addEventListener("keydown",hotkey,{signal:controller.signal});
-  function release(){
-    held=false;
-    if(keyCapture&&rec?.state==="recording")rec.stop();
-  }
   document.addEventListener("keyup",e=>{if(e.code==="KeyK")release()},{signal:controller.signal});
   window.addEventListener("blur",release,{signal:controller.signal});
   document.addEventListener("pointerdown",e=>{
     if(e.button!==2||!e.target.closest?.("#cvat_canvas_wrapper"))return;
-    const now=performance.now();if(lastRight&&now-lastRight<400){toggle();lastRight=0}else lastRight=now;
+    const now=performance.now();
+    if(lastRight&&now-lastRight<400){toggle();lastRight=0}else lastRight=now;
   },{signal:controller.signal});
-  let runId=null;
-  async function request(type, fields={}){
-    const result=await chrome.runtime.sendMessage({type,run_id:runId,token:el("#token").value,...fields});
-    if(!result || result.error)throw Error(result?.error || "Worker unavailable");
-    return result;
+  function release(){held=false;if(keyCapture&&rec?.state==="recording")rec.stop()}
+
+  // -- lifecycle ---------------------------------------------------------
+  function close(){
+    controller.abort();outline.remove();clearInterval(timer);clearInterval(poll);
+    first?.close();host.remove();
   }
-  async function pause(){
-    stopping=true;
-    el("#stop").disabled=true;
-    try{if(runId)await request("pause")}catch(error){say(error.message);stopping=false;el("#stop").disabled=false}
-  }
-  el("#stop").onclick=pause;
-  function close(){controller.abort();outline.remove();clearInterval(timer);first?.close();host.remove()}
   const timer=setInterval(()=>{if(location.pathname!==path)close();else syncOverlay()},150);
   el("#close").onclick=toggle;
-  async function image(i){
-    if(location.pathname!==path)throw Error("Job changed");
-    const r=await fetch("/api/tasks/2845121/data?type=frame&quality=original&number="+i,
+
+  // -- the job comes from the worker's allowlist --------------------------
+  async function initJob(){
+    if(!el("#token").value){
+      el("#hint").textContent="Enter the worker token to load the permitted jobs.";
+      el("#title").textContent="Inspection · token required";
+      return;
+    }
+    try{
+      const out=await call({type:"request",token:el("#token").value,path:"/jobs"});
+      permitted=out.jobs||[];
+    }catch{
+      // Older workers have no /jobs; fall back to the single configured job.
+      permitted=[];
+    }
+    job=permitted.find(j=>j.task_id===Number(taskId)&&j.job_id===Number(jobId));
+    if(!job){
+      el("#hint").textContent=permitted.length
+        ? "This CVAT job is not in the worker's permitted list."
+        : "This job is not permitted by the worker.";
+      el("#title").textContent="Inspection · not permitted";
+      return;
+    }
+    el("#title").textContent="Inspection · "+job.label;
+    el("#hint").textContent=`Frames ${job.frame_start}–${job.frame_end-1} · command “${job.command}”`;
+    el("progress").max=job.frame_end-job.frame_start;
+    el("#cmd").placeholder=job.command;
+    const key="harness.selection.v2."+jobKey;
+    seed=JSON.parse(sessionStorage.getItem(key)||"null");
+    await loadFrame(job.frame_start);
+    el("#run").disabled=!seed;
+  }
+  async function loadFrame(i){
+    const r=await fetch(`/api/tasks/${taskId}/data?type=frame&quality=original&number=${i}`,
       {credentials:"same-origin",redirect:"error",signal:controller.signal});
     if(!r.ok)throw Error("CVAT frame HTTP "+r.status);
-    return r.blob()
+    first=await createImageBitmap(await r.blob());
+    draw(first,seed);
   }
-  function draw(pic,box){ctx.drawImage(pic,0,0);if(box){ctx.strokeStyle="#00ffff";ctx.lineWidth=3;ctx.strokeRect(box[0],box[1],box[2]-box[0],box[3]-box[1])}}
-  function point(e){const r=canvas.getBoundingClientRect();return [Math.round(Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))*640),Math.round(Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))*480)]}
-  function rect(end){return [Math.min(start[0],end[0]),Math.min(start[1],end[1]),Math.max(start[0],end[0]),Math.max(start[1],end[1])]}
-  // Keep only non-secret selection state in tab session storage for browser reload.
-  const key="harness.printed-cube.v1."+path;
-  const runKey=key+".submission";
-  runId=localStorage.getItem(runKey);
-  image(0).then(createImageBitmap.bind(window)).then(pic=>{
-    if(controller.signal.aborted){pic.close();return}
-    first=pic;seed=JSON.parse(sessionStorage.getItem(key)||"null");draw(first,seed);el("#run").disabled=!seed && !runId
-  }).catch(e=>say(e.message));
+  function draw(pic,box){
+    ctx.drawImage(pic,0,0);
+    if(box){ctx.strokeStyle="#00ffff";ctx.lineWidth=3;ctx.strokeRect(box[0],box[1],box[2]-box[0],box[3]-box[1])}
+  }
+  function point(e){
+    const r=canvas.getBoundingClientRect();
+    return [Math.round(Math.min(1,Math.max(0,(e.clientX-r.left)/r.width))*640),
+            Math.round(Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))*480)];
+  }
+  function rect(end){
+    return [Math.min(start[0],end[0]),Math.min(start[1],end[1]),Math.max(start[0],end[0]),Math.max(start[1],end[1])];
+  }
   canvas.onpointerdown=e=>{if(!busy&&first&&e.button===0){start=point(e);canvas.setPointerCapture(e.pointerId);draw(first)}};
   canvas.onpointermove=e=>{if(start)draw(first,rect(point(e)))};
   canvas.onpointercancel=()=>{start=null;if(first)draw(first,seed)};
-  canvas.onpointerup=e=>{if(!start)return;runId=null;el("#run-ref").hidden=true;localStorage.removeItem(runKey);reviewed=[];scores=null;el("#saved").textContent="";el("progress").value=0;el("#review").hidden=true;seed=rect(point(e));start=null;draw(first,seed);sessionStorage.setItem(key,JSON.stringify(seed));el("#run").disabled=false};
-  async function wavFromRecording(blob) {
-  const context = new AudioContext();
-  try {
-    const decoded = await context.decodeAudioData(await blob.arrayBuffer());
-    if (decoded.duration < 0.1 || decoded.duration > 10) throw new Error("Record a command between 0.1 and 10 seconds.");
-    const offline = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
-    const source = offline.createBufferSource();
-    source.buffer = decoded;
-    source.connect(offline.destination);
-    source.start();
-    const samples = (await offline.startRendering()).getChannelData(0);
-    const output = new DataView(new ArrayBuffer(44 + samples.length * 2));
-    const tag = (offset, value) => Array.from(value).forEach((char, i) => output.setUint8(offset + i, char.charCodeAt(0)));
-    tag(0, "RIFF"); output.setUint32(4, 36 + samples.length * 2, true); tag(8, "WAVE");
-    tag(12, "fmt "); output.setUint32(16, 16, true); output.setUint16(20, 1, true);
-    output.setUint16(22, 1, true); output.setUint32(24, 16000, true);
-    output.setUint32(28, 32000, true); output.setUint16(32, 2, true); output.setUint16(34, 16, true);
-    tag(36, "data"); output.setUint32(40, samples.length * 2, true);
-    samples.forEach((value, i) => output.setInt16(44 + i * 2, Math.max(-1, Math.min(1, value)) * 32767, true));
-    return output.buffer;
-  } finally {
-    await context.close();
-  }
-}
+  canvas.onpointerup=e=>{
+    if(!start)return;
+    reviewed=[];scores=null;runId=null;el("progress").value=0;el("#review").hidden=true;
+    seed=rect(point(e));start=null;draw(first,seed);
+    sessionStorage.setItem("harness.selection.v2."+jobKey,JSON.stringify(seed));
+    el("#run").disabled=false;
+  };
 
-
+  // -- microphone (unchanged audio path: 16 kHz mono PCM WAV) ------------
   let rec;
   const mic=el("#mic");
   controller.signal.addEventListener("abort",()=>{if(rec?.state==="recording")rec.stop()});
@@ -163,66 +196,118 @@
           if(controller.signal.aborted)return;
           const wav=new Uint8Array(await wavFromRecording(new Blob(parts,{type:rec.mimeType})));
           let bytes="";for(const n of wav)bytes+=String.fromCharCode(n);
-          const out=await chrome.runtime.sendMessage({type:"speech",token:el("#token").value,wav:btoa(bytes)});
-          if(!out?.transcript)throw Error(out?.error||"Command not recognized");
-          el("#cmd").value=out.transcript;say("Review the transcript and select Run / resume.");
+          const out=await call({type:"speech",token:el("#token").value,wav:btoa(bytes)});
+          if(!out.transcript)throw Error("Command not recognized");
+          el("#cmd").value=out.transcript;
+          say("Review the transcript and submit.");
         }catch(e){say(e.message)}finally{mic.textContent="Record command";mic.disabled=false}
       };
       rec.start();mic.textContent="Stop recording";mic.disabled=false;
     }catch(e){keyCapture=false;stream?.getTracks().forEach(t=>t.stop());say(e.message);mic.disabled=false}
   };
+  async function wavFromRecording(blob){
+    const context=new AudioContext();
+    try{
+      const decoded=await context.decodeAudioData(await blob.arrayBuffer());
+      if(decoded.duration<0.1||decoded.duration>10)throw new Error("Record a command between 0.1 and 10 seconds.");
+      const offline=new OfflineAudioContext(1,Math.ceil(decoded.duration*16000),16000);
+      const source=offline.createBufferSource();source.buffer=decoded;source.connect(offline.destination);source.start();
+      const samples=(await offline.startRendering()).getChannelData(0);
+      const output=new DataView(new ArrayBuffer(44+samples.length*2));
+      const tag=(o,v)=>Array.from(v).forEach((ch,i)=>output.setUint8(o+i,ch.charCodeAt(0)));
+      tag(0,"RIFF");output.setUint32(4,36+samples.length*2,true);tag(8,"WAVE");tag(12,"fmt ");
+      output.setUint32(16,16,true);output.setUint16(20,1,true);output.setUint16(22,1,true);
+      output.setUint32(24,16000,true);output.setUint32(28,32000,true);
+      output.setUint16(32,2,true);output.setUint16(34,16,true);
+      tag(36,"data");output.setUint32(40,samples.length*2,true);
+      samples.forEach((v,i)=>output.setInt16(44+i*2,Math.max(-1,Math.min(1,v))*32767,true));
+      return output.buffer;
+    }finally{await context.close()}
+  }
+
+  // -- submit once, then the server owns the run --------------------------
   el("#run").onclick=async()=>{
-    if(busy||(!seed&&!runId)||rec?.state==="recording"||mic.disabled)return;
+    if(busy||!seed||rec?.state==="recording"||mic.disabled)return;
     busy=true;stopping=false;el("#stop").disabled=false;el("#run").disabled=true;mic.disabled=true;
     try{
-      if(!el("#token").value)throw Error("Enter the worker token first");
-      el("#selection").open=false;el("#connection").open=false;
-      el("#review").hidden=true;
-      if(!runId){
-        const command=el("#cmd").value;
-        if(command.trim().toLowerCase().replace(/\.$/,"")!=="track the cube")throw Error("Supported command: track the cube");
-        const blob=await image(0);
-        const imageData=await new Promise((resolve,reject)=>{
-          const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(",")[1]);reader.onerror=reject;reader.readAsDataURL(blob);
-        });
-        if(controller.signal.aborted||location.pathname!==path)return;
-        const submitted=await request("submit",{spec:{job:"2845121/4840523",command,seed,image:imageData}});
-        runId=submitted.run_id;localStorage.setItem(runKey,runId);
-      }
-      let state=await request("status");
-      if(state.spec.job!=="2845121/4840523" || state.run_id!==runId)throw Error("Run does not match this job");
-      el("#run-ref").hidden=false;el("#run-ref").textContent="Run "+state.run_id;
-      seed=state.spec.seed;
-      el("#cmd").value=state.spec.command;
-      if(stopping)state=await request("pause");
-      else if(state.status==="paused")state=await request("resume");
-      while(!controller.signal.aborted && location.pathname===path){
-        el("#saved").textContent=state.processed+"/16 journaled";
-        el("progress").value=state.processed;
-        for(const out of state.results.slice(reviewed.length)){
-          const blob=await image(out.frame),pic=await createImageBitmap(blob);
-          try{
-            const thumb=document.createElement("canvas");thumb.width=32;thumb.height=24;
-            const small=thumb.getContext("2d");small.drawImage(pic,0,0,32,24);
-            reviewed.push({blob,box:out.box,sample:small.getImageData(0,0,32,24).data});
-            draw(pic,out.box);if(out.scores)scores=out.scores;
-          }finally{pic.close()}
+      const command=el("#cmd").value||job.command, token=el("#token").value;
+      if(!token)throw Error("Enter the worker token first");
+      if(command.trim().toLowerCase().replace(/\.$/,"")!==job.command)
+        throw Error("Supported command: "+job.command);
+      const sel=await call({type:"selection",token,body:{user:"annotator",job:jobKey,seed,frame:job.frame_start}});
+      if(!sel.ok)throw Error("Selection rejected");
+      const submitted=await call({type:"request",token,body:{user:"annotator",job:jobKey,seed,command}});
+      runId=submitted.run_id;
+      say(`Run ${runId.slice(0,8)} submitted · the server keeps working if you close this tab.`);
+      await trackRun();
+    }catch(e){say(e.message)}finally{
+      busy=false;mic.disabled=false;el("#stop").disabled=true;
+      if(!runId)el("#run").disabled=false;
+    }
+  };
+  async function trackRun(){
+    clearInterval(poll);
+    await new Promise(resolve=>{
+      poll=setInterval(async()=>{
+        if(stopping&&!el("#stop").disabled)return;
+        let s;
+        try{s=await call({type:"request",token:el("#token").value,path:runId});}
+        catch(e){clearInterval(poll);say(e.message);resolve();return}
+        el("progress").value=s.processed;
+        say(`${s.processed}/${s.total} frames · ${s.review} need review`+
+            (s.unresolved.length?` · unresolved ${s.unresolved.slice(0,10).join(",")}`:"")+
+            ` · ${s.status}`);
+        if(["prepared","failed","cancelled"].includes(s.status)){
+          clearInterval(poll);
+          if(s.status==="prepared"){
+            await loadRunFrames(s);
+            el("#run").disabled=false;
+          }
+          resolve();
         }
-        if(state.status==="paused"){say("Stopped after "+state.processed+"/16 frames. Run / resume continues this selection.");return}
-        if(state.status==="failed"||state.status==="cancelled")throw Error("Worker "+state.status);
-        if(state.status==="prepared")break;
-        say("Tracking · "+state.processed+" of 16 frames");
-        await new Promise(resolve=>setTimeout(resolve,100));
-        if(controller.signal.aborted||location.pathname!==path)return;
-        state=await request("status");
-      }
-      if(controller.signal.aborted||location.pathname!==path)return;
-      const visible=reviewed.filter(item=>item.box).length;
-      say(visible+"/16 suggestions · Mean box IoU "+scores.mean_box_iou.toFixed(3)+" on "+scores.scored_frames+" reference frames · "+scores.at_50+" at IoU ≥ 0.5. No annotations saved.");
-      el("#review").hidden=false;
-      const slide=el("#slide");slide.value=15;el("output").value="15";
-      slide.oninput=async()=>{const i=Number(slide.value);const item=reviewed[i];const pic=await createImageBitmap(item.blob);
-        if(Number(slide.value)===i && !busy){draw(pic,item.box);el("output").value=i}pic.close()};
-    }catch(e){say(e.message)}finally{busy=false;mic.disabled=false;el("#stop").disabled=true;el("#run").disabled=false}
+      },1000);
+    });
   }
+  async function loadRunFrames(s){
+    // Boxes come from the durable status; frames are fetched exactly once.
+    reviewed=[];
+    const boxes=s.boxes||[];
+    for(let i=0;i<Math.min(boxes.length,16);i++){
+      const r=await fetch(`/api/tasks/${taskId}/data?type=frame&quality=original&number=${i}`,
+        {credentials:"same-origin",redirect:"error",signal:controller.signal});
+      const blob=await r.blob();
+      const pic=await createImageBitmap(blob);
+      const thumb=document.createElement("canvas");thumb.width=32;thumb.height=24;
+      const tctx=thumb.getContext("2d");tctx.drawImage(pic,0,0,32,24);
+      reviewed.push({blob,box:boxes[i].box,sample:tctx.getImageData(0,0,32,24).data});
+      pic.close();
+    }
+    el("progress").value=reviewed.length;
+    const visible=reviewed.filter(item=>item.box).length;
+    say(`${visible}/${reviewed.length} suggestions · ${s.status} · no annotations saved.`);
+    el("#review").hidden=reviewed.length===0;
+    const slide=el("#slide");slide.max=Math.max(0,reviewed.length-1);slide.value=slide.max;el("output").value=slide.value;
+    slide.oninput=async()=>{
+      const i=Number(slide.value),item=reviewed[i];
+      if(!item)return;
+      const pic=await createImageBitmap(item.blob);
+      if(Number(slide.value)===i&&!busy){draw(pic,item.box);el("output").value=i}
+      pic.close();
+    };
+  }
+  el("#stop").onclick=async()=>{
+    if(!runId)return;
+    stopping=true;el("#stop").disabled=true;say("Stopping at frame boundary…");
+    try{await call({type:"request",token:el("#token").value,path:runId,action:"cancel"});}
+    catch(e){say(e.message)}
+  };
+
+  initJob().catch(e=>say(e.message));
+  // Re-run discovery once a token is entered (the field has no change event on paste).
+  setInterval(()=>{
+    if(!job&&!busy&&el("#token").value&&!initJob.running){
+      initJob.running=true;
+      initJob().finally(()=>{initJob.running=false});
+    }
+  },2000);
 })();

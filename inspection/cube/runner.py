@@ -35,6 +35,7 @@ class RunStatus:
     total: int = 0
     review: int = 0
     unresolved: list[int] = field(default_factory=list)
+    boxes: list[dict] = field(default_factory=list)  # per processed frame, in order
     error: str = ""
 
     @property
@@ -113,11 +114,14 @@ class InspectionRunner:
             raise KeyError(run_id)
         frames = [e for e in self.ledger.events(job["session_id"])
                   if e["kind"] == "frame.done" and e["payload"].get("run_id") == run_id]
+        frames.sort(key=lambda e: e["payload"]["index"])
         review = sum(1 for e in frames if e["payload"].get("state") == "review_required")
         unresolved = sorted(e["payload"]["index"] for e in frames
                             if e["payload"].get("state") != "suggestion")
+        boxes = [{"index": e["payload"]["index"], "box": e["payload"].get("box"),
+                  "state": e["payload"].get("state")} for e in frames]
         return RunStatus(run_id=run_id, status=job["status"], processed=len(frames),
-                         total=self.total, review=review, unresolved=unresolved,
+                         total=self.total, review=review, unresolved=unresolved, boxes=boxes,
                          error=job.get("error") or "")
 
     def cancel(self, run_id: str, reason: str = "operator stopped") -> None:
