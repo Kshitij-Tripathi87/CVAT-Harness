@@ -14,7 +14,7 @@ from pydantic import Field
 
 from sentinel.agent.tools import Tool, ToolError, ToolInput, ToolOutput, ToolRegistry
 from sentinel.core.schemas import ContextSnapshot, Digest
-from sentinel.vision.sam3_backend import Sam3Backend, Sam3BackendError
+from sentinel.vision.sam3_backend import Sam3Backend
 
 
 class Sam3SegmentImageInput(ToolInput):
