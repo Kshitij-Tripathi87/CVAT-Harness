@@ -200,8 +200,6 @@ def build_worker(settings: AwsWorkerSettings):
                 video_checkpoint=video_pin,
                 device="cuda",
                 max_frames_per_window=settings.max_frames_per_window,
-                max_objects=16,
-                multiplex_count=16,
             )
         )
         if needs_image:
