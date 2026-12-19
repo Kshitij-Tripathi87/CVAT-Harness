@@ -31,7 +31,11 @@ class LocalArtifactStore:
         digest = sha256(payload).hexdigest()
         folder = self.namespace_root / digest[:2]
         folder.mkdir(parents=True, exist_ok=True)
+        if folder.is_symlink() or not folder.resolve().is_relative_to(self.namespace_root):
+            raise PermissionError("artifact shard escapes the configured namespace")
         target = folder / digest
+        if target.is_symlink():
+            raise PermissionError("artifact target may not be a symlink")
         if target.exists():
             if sha256(target.read_bytes()).hexdigest() != digest:
                 raise IOError("existing content-addressed artifact failed integrity check")
@@ -63,7 +67,11 @@ class LocalArtifactStore:
         if not re.fullmatch(r"[0-9a-f]{64}", digest) or digest != ref.sha256:
             raise ValueError("artifact reference digest is malformed")
         path = self.namespace_root / digest[:2] / digest
-        if path.is_symlink() or not path.is_file():
+        if (
+            path.is_symlink()
+            or not path.is_file()
+            or not path.resolve().is_relative_to(self.namespace_root)
+        ):
             raise FileNotFoundError("artifact is not present in the local store")
         payload = path.read_bytes()
         if sha256(payload).hexdigest() != digest or len(payload) != ref.size_bytes:
