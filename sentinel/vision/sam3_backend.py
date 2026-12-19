@@ -221,6 +221,10 @@ class Sam3Backend:
         )
         if not 0.0 <= threshold <= 1.0:
             raise ValueError("confidence threshold must be in [0, 1]")
+        normalized_box = None
+        if box_prompt_xyxy is not None:
+            height, width = rgb.shape[:2]
+            normalized_box = _positive_prompt_box(box_prompt_xyxy, width, height)[0]
 
         try:
             from PIL import Image
@@ -228,11 +232,9 @@ class Sam3Backend:
             state = self._image_processor.set_image(Image.fromarray(rgb, mode="RGB"))
             if prompt is not None:
                 state = self._image_processor.set_text_prompt(prompt=prompt, state=state)
-            if box_prompt_xyxy is not None:
-                height, width = rgb.shape[:2]
-                box = _positive_prompt_box(box_prompt_xyxy, width, height)[0]
+            if normalized_box is not None:
                 state = self._image_processor.add_geometric_prompt(
-                    box=box, label=True, state=state
+                    box=normalized_box, label=True, state=state
                 )
             state = state if state is not None else {}
             height, width = rgb.shape[:2]
