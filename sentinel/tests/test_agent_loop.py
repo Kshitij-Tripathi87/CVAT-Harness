@@ -4,7 +4,7 @@ import pytest
 from pydantic import Field
 
 from sentinel.agent.loop import Observation, ProposedCall, run_loop
-from sentinel.agent.tools import Tool, ToolDenied, ToolError, ToolInput, ToolOutput, ToolRegistry
+from sentinel.agent.tools import Tool, ToolError, ToolInput, ToolOutput, ToolRegistry
 from sentinel.core.schemas import ContextSnapshot
 
 
