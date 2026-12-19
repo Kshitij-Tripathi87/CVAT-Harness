@@ -56,6 +56,11 @@ class StageSnapshot:
     attempt: int
     max_attempts: int
     fencing_token: int
+    organization_id: str = ""
+    project_id: str = ""
+    run_id: str = ""
+    stage: str = ""
+    available_at: float = 0.0
     output: dict[str, Any] | None = None
     output_sha256: str | None = None
     error_code: str | None = None
