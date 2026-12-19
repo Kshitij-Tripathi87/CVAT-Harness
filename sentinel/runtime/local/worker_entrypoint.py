@@ -55,6 +55,11 @@ class LocalWorkerSettings:
             raise ValueError("local worker profile must include cpu")
         if not capabilities:
             raise ValueError("local worker capability profile is empty")
+        sam_caps = {"vision.sam3.image", "vision.sam3.video"}.intersection(capabilities)
+        if sam_caps and not {"gpu", "cuda"}.issubset(capabilities):
+            raise ValueError("local SAM3 profiles must explicitly advertise gpu and cuda")
+        if len(sam_caps) > 1:
+            raise ValueError("run SAM image and SAM video as separate local worker profiles to bound VRAM")
         window = int(env.get("PVH_SAM3_MAX_FRAMES_PER_WINDOW", "64"))
         if not 1 <= window <= 512:
             raise ValueError("SAM3 frame window must be between 1 and 512")
@@ -135,7 +140,9 @@ def build_local_worker(settings: LocalWorkerSettings) -> tuple[StageWorker, Stag
         if needs_video:
             backend.load_video()
             register_sam3_video_stage(worker, backend)
-        worker._resource_closers.append(backend.close)
+        backend_close = getattr(backend, "close", None)
+        if callable(backend_close):
+            worker._resource_closers.append(backend_close)
 
     poller = StagePoller(
         worker,
