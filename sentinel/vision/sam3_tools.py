@@ -100,7 +100,10 @@ def _validate_label(
         return None
     if label_resolver is None:
         raise ToolError("a project ontology resolver is required before assigning a CVAT label")
-    allowed = label_resolver(context)
+    try:
+        allowed = label_resolver(context)
+    except Exception as exc:
+        raise ToolError(f"project ontology could not be checked ({type(exc).__name__})") from None
     if label_name not in allowed:
         raise ToolError(f"label {label_name!r} is not in the active CVAT project ontology")
     return label_name
@@ -161,8 +164,10 @@ def register_sam3_tools(
                 frame_idx=context.frame_idx,
                 candidates=output,
             )
-        except (ValueError, Sam3BackendError) as exc:
-            raise ToolError(f"SAM image inference was not completed: {exc}") from None
+        except ToolError:
+            raise
+        except Exception as exc:
+            raise ToolError(f"SAM image inference was not completed ({type(exc).__name__})") from None
 
     registry.register(
         Tool(
@@ -248,8 +253,10 @@ def register_sam3_tools(
                 )
             except ToolError:
                 raise
-            except (ValueError, Sam3BackendError) as exc:
-                raise ToolError(f"SAM video propagation was not completed: {exc}") from None
+            except ToolError:
+                raise
+            except Exception as exc:
+                raise ToolError(f"SAM video propagation was not completed ({type(exc).__name__})") from None
 
         registry.register(
             Tool(
