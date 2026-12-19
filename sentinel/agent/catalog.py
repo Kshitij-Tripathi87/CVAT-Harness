@@ -35,15 +35,15 @@ class AgentRelease(Contract):
     """Frozen, code-owned agent release descriptor."""
 
     schema_version: Literal["agent-release.v1"] = "agent-release.v1"
-    agent_id: Name
+    agent_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
     version: str = Field(pattern=r"^\d+\.\d+\.\d+$")
     role: AgentRole
     status: AgentStatus = "planned"
     description: str = Field(min_length=1, max_length=512)
-    tool_allowlist: list[Name] = Field(default_factory=list, max_length=64)
-    required_runtime_capabilities: list[Name] = Field(default_factory=list, max_length=32)
-    required_model_roles: list[Name] = Field(default_factory=list, max_length=16)
-    optional_model_roles: list[Name] = Field(default_factory=list, max_length=16)
+    tool_allowlist: list[str] = Field(default_factory=list, max_length=64)
+    required_runtime_capabilities: list[str] = Field(default_factory=list, max_length=32)
+    required_model_roles: list[str] = Field(default_factory=list, max_length=16)
+    optional_model_roles: list[str] = Field(default_factory=list, max_length=16)
     requires_vlm: bool = False
     uses_gpu: bool = False
     planner_exposed: bool = True
@@ -305,6 +305,10 @@ def default_agent_releases() -> tuple[AgentRelease, ...]:
 def build_agent_catalog(tools: ToolRegistry) -> AgentCatalog:
     """Return the code-owned catalog; enabled agents must have complete tool wiring."""
     catalog = AgentCatalog(tools)
+    registered_tools = set(tools.names())
     for release in default_agent_releases():
+        if release.status == "enabled" and not set(release.tool_allowlist).issubset(registered_tools):
+            # A capability remains planned until its concrete backend tool is registered.
+            release = release.model_copy(update={"status": "planned"})
         catalog.register(release)
     return catalog
