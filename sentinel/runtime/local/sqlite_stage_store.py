@@ -215,6 +215,31 @@ class SQLiteStageStore:
             raise ValueError("lease_seconds must be positive")
         current = time.time() if now is None else float(now)
         with self._transaction() as db:
+            exhausted = db.execute(
+                """
+                SELECT job_id,fencing_token FROM stage_jobs
+                WHERE state='running' AND lease_expires_at<=? AND attempts>=max_attempts
+                """,
+                (current,),
+            ).fetchall()
+            for expired in exhausted:
+                db.execute(
+                    """
+                    UPDATE stage_jobs SET state='failed',lease_owner=NULL,lease_expires_at=NULL,
+                        error_code='MAX_ATTEMPTS',error_message='lease expired after the final attempt',
+                        updated_at=? WHERE job_id=?
+                    """,
+                    (current, expired["job_id"]),
+                )
+                self._event(
+                    db,
+                    str(expired["job_id"]),
+                    "stage.failed",
+                    int(expired["fencing_token"]),
+                    None,
+                    {"error_code": "MAX_ATTEMPTS", "message": "lease expired after the final attempt"},
+                    current,
+                )
             rows = db.execute(
                 """
                 SELECT * FROM stage_jobs
