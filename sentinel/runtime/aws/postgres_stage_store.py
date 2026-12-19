@@ -165,6 +165,7 @@ class PostgresStageStore:
         capabilities: frozenset[str],
         *,
         lease_seconds: float,
+        job_id: str | None = None,
         now: float | None = None,
     ) -> StageLease | None:
         if not worker_id or len(worker_id) > 128:
@@ -208,12 +209,13 @@ class PostgresStageStore:
                         OR (state='running' AND lease_expires_at<=%s)
                     )
                     AND attempts<max_attempts
+                    AND (%s IS NULL OR job_id=%s)
                     AND required_capabilities <@ %s::jsonb
                     ORDER BY priority DESC,created_at ASC
                     LIMIT 1
                     FOR UPDATE SKIP LOCKED
                     """,
-                    (current, current, _json(sorted(capabilities))),
+                    (current, current, job_id, job_id, _json(sorted(capabilities))),
                 )
                 row = cursor.fetchone()
                 if row is None:
