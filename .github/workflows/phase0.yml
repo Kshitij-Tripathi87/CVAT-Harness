@@ -24,7 +24,7 @@ jobs:
       - run: python -m pip install --only-binary=":all:" -r deploy/test-requirements.txt -r deploy/model-requirements.txt -r sentinel/requirements.txt
       - run: python -m pip check
       - run: ruff check .
-      - run: python -m pytest sentinel/tests tests/test_sam3_backend.py tests/test_sam3_tools.py -q
+      - run: python -m pytest sentinel/tests tests/test_sam3_backend.py tests/test_sam3_tools.py tests/test_stage_worker.py -q
       - run: python -m unittest discover -v
       - run: python -m eval.baseline tests/synthetic.json
       - run: python -m harness tests/sequence.json
