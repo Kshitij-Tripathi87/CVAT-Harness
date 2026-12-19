@@ -93,10 +93,14 @@ def propagate_mask(
     fb_error = float(np.median(source_errors)) if source_errors.size else math.inf
     confidence = float(math.exp(-fb_error / max_fb_error)) if math.isfinite(fb_error) else 0.0
 
+    # Remap the previous mask onto current-frame coordinates using the
+    # backward field (current -> previous), which is the inverse sampling map.
+    current_to_previous_x = xx + backward[..., 0]
+    current_to_previous_y = yy + backward[..., 1]
     warped = cv2.remap(
         mask.astype(np.uint8),
-        target_x,
-        target_y,
+        current_to_previous_x,
+        current_to_previous_y,
         interpolation=cv2.INTER_NEAREST,
         borderMode=cv2.BORDER_CONSTANT,
         borderValue=0,
