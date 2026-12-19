@@ -92,7 +92,7 @@ class StageWorker:
                 lease,
                 "WRITE_STAGE_FORBIDDEN",
                 "inference worker cannot execute CVAT mutations",
-                now=now,
+                now=current_time,
             )
             return True
 
@@ -160,7 +160,7 @@ class StageWorker:
             digest = sha256(encoded.encode("utf-8")).hexdigest()
             with holder_lock:
                 current_lease = holder["lease"]
-            self.store.complete(current_lease, dict(output), digest, now=self.clock())
+            self.store.complete(current_lease, dict(output), digest, now=(self.clock() if now is None else current_time))
         except LeaseLost:
             heartbeat_stop.set()
             thread.join(timeout=2.0)
@@ -172,7 +172,7 @@ class StageWorker:
                 raise LeaseLost("stage lease was lost before retry could be recorded") from None
             with holder_lock:
                 current_lease = holder["lease"]
-            base = self.clock() if now is None else float(now)
+            base = current_time
             self.store.retry(
                 current_lease,
                 exc.code,
@@ -191,7 +191,7 @@ class StageWorker:
                 current_lease,
                 "STAGE_EXCEPTION",
                 type(exc).__name__,
-                now=self.clock() if now is None else float(now),
+                now=current_time,
             )
         finally:
             heartbeat_stop.set()
