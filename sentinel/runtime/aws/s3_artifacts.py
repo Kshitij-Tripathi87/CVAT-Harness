@@ -86,7 +86,7 @@ class S3ArtifactStore:
             media_type=media_type,
         )
 
-    def get(self, ref: ArtifactRef) -> bytes:
+    def get(self, ref: ArtifactRef, *, scope: Mapping[str, str] | None = None) -> bytes:
         prefix = f"s3://{self.bucket}/"
         if not ref.uri.startswith(prefix):
             raise PermissionError("artifact reference belongs to a different S3 bucket")
@@ -101,6 +101,12 @@ class S3ArtifactStore:
             raise ValueError("S3 artifact reference has an invalid key")
         if segments[-1] != ref.sha256:
             raise ValueError("S3 artifact reference digest does not match its URI")
+        if scope is None:
+            raise PermissionError("S3 artifact reads require the authenticated run scope")
+        scope_parts = self._scope(scope)
+        expected_prefix = self.prefix.split("/") + list(scope_parts)
+        if segments[:len(expected_prefix)] != expected_prefix:
+            raise PermissionError("S3 artifact reference is outside the requested tenant/project/run scope")
         response = self.s3.get_object(Bucket=self.bucket, Key=key)
         payload = response["Body"].read()
         if len(payload) != ref.size_bytes or sha256(payload).hexdigest() != ref.sha256:
