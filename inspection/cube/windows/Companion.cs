@@ -31,6 +31,6 @@ internal static class Companion
 
     private static void ShowLaunchInstructions()
     {
-        MessageBox.Show("Focus your open CVAT job in the managed Chrome profile. Click the CVAT Harness extension or press Alt+J. Your administrator must enroll the extension first.", "Launch CVAT Harness");
+        MessageBox.Show("Focus your open CVAT job in the managed Chrome profile. Click the CVAT Harness toolbar icon to open the HUD in that tab. Your administrator must enroll the extension first.", "Launch CVAT Harness");
     }
 }
