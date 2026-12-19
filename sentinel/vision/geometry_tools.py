@@ -15,7 +15,6 @@ from pydantic import Field
 
 from sentinel.agent.tools import Tool, ToolError, ToolInput, ToolOutput, ToolRegistry
 from sentinel.core.schemas import ContextSnapshot
-from sentinel.vision.geometry import mask_checks, mask_to_tight_bbox, validate_box, validate_shape
 
 
 class GeometryConvertInput(ToolInput):
@@ -107,7 +106,13 @@ def _polygon_components(mask: np.ndarray, epsilon_ratio: float) -> tuple[list[li
         if len(simplified) < 3:
             raise ValueError("polygon simplification produced a degenerate component")
         points = [int(v) for point in simplified for v in point.tolist()]
-        validate_shape("polygon", points, mask.shape[1], mask.shape[0])
+        if (
+            len(points) < 6
+            or len(points) % 2
+            or any(x < 0 or x >= mask.shape[1] or y < 0 or y >= mask.shape[0]
+                   for x, y in zip(points[0::2], points[1::2], strict=True))
+        ):
+            raise ValueError("polygon contains invalid or out-of-frame coordinates")
         polygons.append(points)
     return polygons, holes
 
@@ -123,11 +128,16 @@ def convert_mask(
         raise ValueError("mask must be a non-empty 2D array")
     if binary.shape[0] * binary.shape[1] > 100_000_000:
         raise ValueError("mask exceeds the geometry pixel budget")
-    reasons = mask_checks(binary, binary.shape, min_area=1, max_area_frac=0.999, min_solidity=0.0)
-    if reasons:
-        raise ValueError(";".join(reasons))
-    bbox = mask_to_tight_bbox(binary)
-    validate_box(bbox, binary.shape[1], binary.shape[0])
+    area_pixels = int(binary.sum())
+    if area_pixels <= 0:
+        raise ValueError("mask is empty")
+    if area_pixels >= int(binary.size * 0.999):
+        raise ValueError("mask covers effectively the entire frame")
+    ys, xs = np.where(binary)
+    bbox = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+    if not (0 <= bbox[0] < bbox[2] <= binary.shape[1]
+            and 0 <= bbox[1] < bbox[3] <= binary.shape[0]):
+        raise ValueError("mask produced an invalid half-open bounding box")
     polygons, holes = _polygon_components(binary, epsilon_ratio)
     raster = np.zeros(binary.shape, dtype=np.uint8)
     for points in polygons:
@@ -140,7 +150,7 @@ def convert_mask(
     allowed = (not holes) and iou >= minimum_polygon_iou and bool(polygons)
     return {
         "bbox_xyxy": bbox,
-        "area_pixels": int(binary.sum()),
+        "area_pixels": area_pixels,
         "rle": encode_mask_rle(binary),
         "polygon_components": polygons if allowed else [],
         "polygon_export_allowed": allowed,
