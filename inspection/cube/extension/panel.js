@@ -52,7 +52,7 @@
     utterance.lang=useHindi?"hi-IN":"en-IN";
     window.speechSynthesis.speak(utterance);
   }
-  let job, seed, start, busy=false, first, firstBlob, stopping=false, runId, poll, reviewed=[], scores, permitted=[];
+  let job, seed, start, busy=false, first, firstBlob, stopping=false, runId, poll, reviewed=[], scores, permitted=[], pending=null;
 
   async function call(msg){
     const out=await chrome.runtime.sendMessage(msg);
@@ -154,7 +154,7 @@
     seed=JSON.parse(sessionStorage.getItem(key)||"null");
     runId=sessionStorage.getItem("harness.run."+jobKey);
     await loadFrame(job.frame_start);
-    el("#run").disabled=!seed;
+    el("#run").disabled=!first;
   }
   async function loadFrame(i){
     const r=await fetch(`/api/tasks/${taskId}/data?type=frame&quality=original&number=${i}`,
@@ -192,6 +192,7 @@
   controller.signal.addEventListener("abort",()=>{if(rec?.state==="recording")rec.stop()});
   mic.onclick=async()=>{
     if(rec?.state==="recording"){rec.stop();return}
+    invalidatePlan();
     let stream;
     try{
       if("speechSynthesis" in window)window.speechSynthesis.cancel();
@@ -247,19 +248,38 @@
 
   // -- submit once, then the server owns the run --------------------------
   el("#run").onclick=async()=>{
-    if(busy||!seed||rec?.state==="recording"||mic.disabled)return;
+    if(busy||!first||rec?.state==="recording"||mic.disabled)return;
     busy=true;stopping=false;el("#stop").disabled=false;el("#run").disabled=true;mic.disabled=true;
     try{
       const command=el("#cmd").value, token=el("#token").value;
       if(!token)throw Error("Enter the worker token first");
       if(!command.trim())throw Error("Enter or record a command first.");
-      const plan=await call({type:"command",token,spec:{job:jobKey,seed,frame:job.frame_start,command}});
+      const binding=JSON.stringify([jobKey,seed,command,token]);
+      const plan=pending?.binding===binding ? pending.plan :
+        await call({type:"command",token,spec:{job:jobKey,seed,frame:job.frame_start,command}});
+      if(stopping||controller.signal.aborted||location.pathname!==path||
+         binding!==JSON.stringify([jobKey,seed,el("#cmd").value,el("#token").value]))return;
+      if(plan.action==="clarify"||plan.action==="ask_for_box"){
+        pending=null;
+        say(plan.message+" Reply with a complete command.");
+        speak(plan.message,plan.message_hi||"कृपया घन के चारों ओर बॉक्स बनाएं।");
+        return;
+      }
       if(plan.action!=="track_preview"||plan.job!==jobKey||
          JSON.stringify(plan.seed)!==JSON.stringify(seed)||
          plan.frame_start!==job.frame_start||plan.frame_end!==job.frame_end-1)
         throw Error(plan.message||"The command could not be validated.");
+      if(plan.requires_confirmation&&pending?.binding!==binding){
+        pending={binding,plan};
+        say("Plan: track the selected cube, frames 0–15, read-only. Click Confirm preview to proceed.");
+        speak("Track the cube across all 16 frames? Confirm the preview.",
+          "सभी 16 फ्रेम में घन को ट्रैक करें? कृपया पुष्टि करें।");
+        return;
+      }
+      pending=null;
       if(runId){
         const prior=await call({type:"status",token,run_id:runId});
+        if(stopping||controller.signal.aborted||location.pathname!==path)return;
         if(prior.status==="paused")await call({type:"resume",token,run_id:runId});
       }else{
         const selection={job:jobKey,seed,frame:job.frame_start};
@@ -269,15 +289,17 @@
           reader.onload=()=>resolve(reader.result);reader.onerror=reject;
           reader.readAsDataURL(firstBlob);
         });
-        if(controller.signal.aborted||location.pathname!==path)return;
-        const result=await call({type:"submit",token,spec:{...selection,command,image:url.split(",")[1]}});
+        if(stopping||controller.signal.aborted||location.pathname!==path)return;
+        const result=await call({type:"submit",token,spec:{...selection,command:plan.command,image:url.split(",")[1]}});
         runId=result.run_id;
         sessionStorage.setItem("harness.run."+jobKey,runId);
+        if(stopping)await call({type:"pause",token,run_id:runId});
       }
       await trackRun();
     }catch(e){say(e.message)}finally{
       busy=false;mic.disabled=false;el("#stop").disabled=true;
-      el("#run").disabled=!seed;
+      el("#run").disabled=!first;
+      el("#run").textContent=pending?"Confirm preview":"Run / resume";
     }
   };
   async function trackRun(){
@@ -322,12 +344,17 @@
     };
   }
   el("#stop").onclick=async()=>{
-    if(!runId)return;
+    pending=null;
     stopping=true;el("#stop").disabled=true;say("Stopping at frame boundary…");
+    if(!runId){say("Stopped before submission.");return;}
     try{await call({type:"pause",token:el("#token").value,run_id:runId});}
     catch(e){say(e.message)}
   };
 
+  function invalidatePlan(){pending=null;el("#run").textContent="Run / resume";}
+  el("#cmd").addEventListener("input",invalidatePlan);
+  el("#token").addEventListener("input",invalidatePlan);
+  canvas.addEventListener("pointerdown",invalidatePlan);
   initJob().catch(e=>say(e.message));
   el("#token").onchange=()=>initJob().catch(e=>say(e.message));
 })();
