@@ -59,7 +59,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (["submit", "selection", "command"].includes(msg.type)) body = JSON.stringify(msg.spec);
   fetch("http://127.0.0.1:8913/" + routes[msg.type], {
     method: ["status", "jobs"].includes(msg.type) ? "GET" : "POST", redirect: "error",
-    headers: {"Content-Type": speech ? "audio/wav" : "application/json", Authorization: "Bearer " + msg.token},
+    headers: {"Content-Type": speech ? "audio/wav" : "application/json", Authorization: "Bearer " + msg.token,
+      ...(speech ? {"X-Speech-Provider": msg.provider || "local", "X-Speech-Language": msg.language || "auto"} : {})},
     body
   }).then(async response => {
     if (!response.ok) throw Error("Worker HTTP " + response.status);
