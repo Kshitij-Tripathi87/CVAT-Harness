@@ -39,6 +39,28 @@ def aws(*args):
     return json.loads(result.stdout)
 
 
+def check_profile(profile):
+    """A profile must be ACTIVE before any paid call is made."""
+    if profile.get("status") != "ACTIVE":
+        raise SystemExit("Profile inactive")
+    return dict(profile=PROFILE, status=profile["status"],
+                destinations=[m["modelArn"].split(":")[3] for m in profile["models"]])
+
+
+def reply_text(reply):
+    """The single text block of a Converse reply, or '' when the shape is unexpected."""
+    content = reply["output"]["message"]["content"]
+    return content[0].get("text", "") if len(content) == 1 else ""
+
+
+def evaluate(reply, selection):
+    """One case's verdict: only a finished turn with an exact plan passes."""
+    text = reply_text(reply)
+    ok = reply.get("stopReason") == "end_turn" and accepted(text, selection)
+    return dict(selection=selection, response=text, passed=ok,
+                usage=reply["usage"], worker_dispatches=0)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=["offline", "preflight", "live"])
@@ -56,10 +78,7 @@ def main():
         print(f"{len(cases)} offline validation cases passed")
         return
     profile = aws("bedrock", "get-inference-profile", "--inference-profile-identifier", PROFILE)
-    print(json.dumps(dict(profile=PROFILE, status=profile["status"],
-                          destinations=[m["modelArn"].split(":")[3] for m in profile["models"]])))
-    if profile["status"] != "ACTIVE":
-        raise SystemExit("Profile inactive")
+    print(json.dumps(check_profile(profile)))
     if mode == "preflight":
         return
     passed = True
@@ -72,13 +91,9 @@ def main():
                     "--system", json.dumps([dict(text=SYSTEM)]),
                     "--messages", json.dumps(messages),
                     "--inference-config", '{"maxTokens":96,"temperature":0}')
-        content = reply["output"]["message"]["content"]
-        text = content[0].get("text", "") if len(content) == 1 else ""
-        ok = reply.get("stopReason") == "end_turn" and accepted(text, selection)
-        passed = passed and ok
-        print(json.dumps(dict(selection=selection, response=text, passed=ok,
-                              elapsed_ms=round((time.perf_counter()-start)*1000),
-                              usage=reply["usage"], worker_dispatches=0)))
+        result = evaluate(reply, selection)
+        passed = passed and result["passed"]
+        print(json.dumps({**result, "elapsed_ms": round((time.perf_counter()-start)*1000)}))
     if not passed:
         raise SystemExit("Planner evaluation failed")
 
