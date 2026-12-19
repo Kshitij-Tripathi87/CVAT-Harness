@@ -24,7 +24,7 @@ import numpy as np
 import uvicorn
 
 from inspection.cube.jobs import InspectionJob, JobRegistry
-from inspection.cube.runner import InspectionRunner
+from inspection.cube.cube_runs import CubeRuns
 
 ROOT = Path(__file__).resolve().parent
 
@@ -161,7 +161,7 @@ class Worker:
             )
             return result
 
-    def run_frame(self, index):
+    def run_frame(self, index, seed):
         """Server-owned execution: no browser image, the stored source frame is used."""
         if not self.job.covers(index) or not 0 <= index < len(self.images):
             raise ValueError("frame outside the permitted range")
@@ -169,21 +169,30 @@ class Worker:
         ok, buf = cv2.imencode(".png", frame)
         if not ok:
             raise ValueError("cannot encode source frame")
-        return self.step(index, buf.tobytes(), self.seed, self.job.command)
+        return self.step(index, buf.tobytes(), seed, self.job.command)
 
-    seed: list[int] | None = None
-
-
-def app(workers: dict[str, Worker], registry: JobRegistry, token, runner: InspectionRunner, ledger):
+def app(workers, registry, token, runner, ledger):
+    operators = json.loads(os.environ.get("HARNESS_OPERATOR_TOKENS", "{}"))
+    if not isinstance(operators, dict) or any(
+        not user or not isinstance(secret, str) or len(secret) < 32 or not secret.isascii()
+        for user, secret in operators.items()
+    ) or len(set(operators.values())) != len(operators):
+        raise ValueError("Invalid operator token configuration")
+    if not operators and (len(token)<32 or not token.isascii()):
+        raise ValueError("Missing single-operator token")
+    credentials = operators or {"local": token}
     def auth(authorization: str = Header(default="")):
-        if not secrets.compare_digest(
-            authorization.encode(), ("Bearer " + token).encode()
-        ):
-            raise HTTPException(403)
+        for user, secret in credentials.items():
+            if secrets.compare_digest(authorization.encode(), ("Bearer " + secret).encode()):
+                return user
+        raise HTTPException(403)
 
     api = FastAPI(
         docs_url=None, redoc_url=None, openapi_url=None, dependencies=[Depends(auth)]
     )
+
+    api.add_event_handler("startup", runner.start)
+    api.add_event_handler("shutdown", runner.stop)
 
     @api.get("/jobs")
     async def jobs():
@@ -196,7 +205,7 @@ def app(workers: dict[str, Worker], registry: JobRegistry, token, runner: Inspec
         ]}
 
     @api.post("/selection")
-    async def selection(request: Request):
+    async def selection(request: Request, user=Depends(auth)):
         """Bind a seed box to (operator, job). A new job invalidates the old one."""
         try:
             buf = bytearray()
@@ -205,7 +214,8 @@ def app(workers: dict[str, Worker], registry: JobRegistry, token, runner: Inspec
                     raise ValueError("selection too large")
                 buf.extend(chunk)
             data = json.loads(buf)
-            user = str(data["user"])
+            if data.get("user", user) != user:
+                raise HTTPException(403)
             job_key = str(data["job"])
             seed = data["seed"]
             if not isinstance(seed, list) or len(seed) != 4 or any(type(x) is not int for x in seed):
@@ -227,51 +237,41 @@ def app(workers: dict[str, Worker], registry: JobRegistry, token, runner: Inspec
             raise HTTPException(400, "Invalid selection or job") from exc
 
     @api.post("/run")
-    async def run(request: Request):
-        """Submit once; the server owns the work and returns a durable run ID."""
+    async def run(request: Request, user=Depends(auth)):
+        raw = bytearray()
+        async for chunk in request.stream():
+            raw.extend(chunk)
+            if len(raw) > 1_000_000:
+                raise HTTPException(413)
         try:
-            buf = bytearray()
-            async for chunk in request.stream():
-                if len(buf) + len(chunk) > 200_000:
-                    raise ValueError("request too large")
-                buf.extend(chunk)
-            data = json.loads(buf)
-            user = str(data["user"])
-            job_key = str(data["job"])
-            seed = data["seed"]
-            command = str(data["command"])
-            task_id, job_id = (int(part) for part in job_key.split("/"))
-            job = registry.get(task_id, job_id)
-            if job is None:
-                raise ValueError("job is not permitted")
-            if command.strip().lower().rstrip(".") != job.command:
-                raise ValueError("command is not permitted for this job")
-            if not isinstance(seed, list) or len(seed) != 4:
-                raise ValueError("invalid selection")
-            session = f"{user}:{job_key}"
-            run_id, created = runner.submit(session, job_key, seed, command, job.label)
-            if created:
-                workers[job_key].seed = seed
-                runner.start(run_id)
-            return {"run_id": run_id, "created": created, "job": job_key}
-        except (KeyError, TypeError, ValueError) as exc:
-            raise HTTPException(400, "Invalid run request") from exc
+            data = json.loads(raw)
+            if data.get("user", user) != user:
+                raise HTTPException(403)
+            worker = workers[data["job"]]
+            if worker.job.key != "2845121/4840523" or (worker.job.frame_start, worker.job.frame_end) != (0, 16):
+                raise ValueError("unqualified job")
+            # Validate the selected Cloud frame, box and command before queuing.
+            worker.step(0, base64.b64decode(data["image"], validate=True), data["seed"], data["command"])
+            run_id, created = runner.submit(user, worker, data["seed"])
+            return {"run_id": run_id, "created": created, "job": worker.job.key}
+        except (KeyError, ValueError, TypeError, OSError) as exc:
+            raise HTTPException(400, "Invalid cube submission") from exc
 
     @api.get("/runs/{run_id}")
-    async def run_status(run_id: str):
+    def status(run_id: str, user=Depends(auth)):
         try:
-            status = runner.status(run_id)
-        except KeyError as exc:
-            raise HTTPException(404, "unknown run") from exc
-        return status.__dict__
+            return runner.status(user, run_id)
+        except KeyError:
+            raise HTTPException(404, "Unknown run") from None
 
-    @api.post("/runs/{run_id}/cancel")
-    async def run_cancel(run_id: str):
+    @api.post("/runs/{run_id}/{action}")
+    def control(run_id: str, action: str, user=Depends(auth)):
+        if action not in ("pause", "cancel", "resume"):
+            raise HTTPException(404)
         try:
-            runner.cancel(run_id)
-        except (KeyError, ValueError) as exc:
-            raise HTTPException(409, "cannot cancel this run") from exc
-        return {"ok": True}
+            return runner.control(user, run_id, action)
+        except KeyError:
+            raise HTTPException(404, "Unknown run") from None
 
     @api.post("/speech")
     async def speech(request: Request):
@@ -318,6 +318,8 @@ def app(workers: dict[str, Worker], registry: JobRegistry, token, runner: Inspec
 
     @api.post("/frame")
     async def frame(request: Request):
+        if operators:
+            raise HTTPException(403, "Use an operator-owned run")
         try:
             buf = bytearray()
             async for chunk in request.stream():
@@ -355,7 +357,7 @@ if __name__ == "__main__":
                         default=Path(os.environ.get("SENTINEL_JOBS", "inspection/cube/jobs.json")))
     args = parser.parse_args()
     token = os.environ.get("HARNESS_CUBE_TOKEN", "")
-    if len(token) < 32 or not token.isascii():
+    if not os.environ.get("HARNESS_OPERATOR_TOKENS") and (len(token) < 32 or not token.isascii()):
         parser.error(
             "Set HARNESS_CUBE_TOKEN to a private ASCII token of at least 32 characters"
         )
@@ -364,14 +366,7 @@ if __name__ == "__main__":
     workers = {}
     for job in registry.jobs():
         workers[job.key] = Worker(Path(job.data_dir), args.journal, job)
-    first = registry.jobs()[0]
-    runner = InspectionRunner(
-        ledger,
-        step=lambda index: workers[first.key].run_frame(index),
-        total=first.frame_end - first.frame_start,
-        task_id=first.task_id,
-        worker_id=os.environ.get("HARNESS_WORKER_ID", "local-worker"),
-    )
+    runner = CubeRuns(args.journal, workers)
     uvicorn.run(
         app(workers, registry, token, runner, ledger), host="127.0.0.1", port=8913
     )

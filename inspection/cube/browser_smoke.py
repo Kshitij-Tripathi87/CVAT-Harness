@@ -26,11 +26,26 @@ with tempfile.TemporaryDirectory() as tmp:
     config = Path(tmp) / "jobs.json"
     config.write_text(json.dumps([dict(task_id=2845121, job_id=4840523, label="printed cube",
                                       command="track the cube", frame_end=16, data_dir=str(Path(args.frames).resolve()))]))
-    p = subprocess.Popen(
-        [sys.executable, "-m", "inspection.cube.worker", tmp + "/w.db", "--jobs", str(config)],
-        env={**os.environ, "HARNESS_CUBE_TOKEN": token},
-        stdout=subprocess.DEVNULL,
-    )
+    # Hold the eighth calculation so this tiny clip can be interrupted deterministically.
+    # The HTTP control path and on-disk transactions remain the production implementations.
+    gate = Path(tmp) / "continue"
+    wrapper = """import os, runpy, time
+from inspection.cube import cube_runs
+original=cube_runs.CubeRuns.advance
+def advance(self,row):
+    if len(__import__("json").loads(row["results"])) == 7:
+        deadline=time.monotonic()+25
+        while not os.path.exists(os.environ["TEST_GATE"]) and time.monotonic()<deadline:
+            time.sleep(.01)
+    original(self,row)
+cube_runs.CubeRuns.advance=advance
+runpy.run_module("inspection.cube.worker",run_name="__main__")
+"""
+    def start_worker():
+        return subprocess.Popen([sys.executable, "-c", wrapper, tmp + "/w.db", "--jobs", str(config)],
+            env={**os.environ, "HARNESS_CUBE_TOKEN": token, "TEST_GATE": str(gate)},
+            stdout=subprocess.DEVNULL)
+    p = start_worker()
     try:
         cap = cv2.VideoCapture(args.movie)
         frames = []
@@ -62,11 +77,16 @@ with tempfile.TemporaryDirectory() as tmp:
 
             def bridge(payload):
                 speech = payload["type"] == "speech"
-                if not speech:
-                    received.append(payload["frame"]["index"])
+                kind = payload["type"]
+                received.append((kind, payload.get("run_id")))
+                endpoint = {"submit":"run","speech":"speech"}.get(kind)
+                if endpoint is None:
+                    endpoint="runs/"+payload["run_id"]+("" if kind=="status" else "/"+kind)
                 req = Request(
-                    "http://localhost:8913/" + ("speech" if speech else "frame"),
-                    data=base64.b64decode(payload["wav"]) if speech else json.dumps(payload["frame"]).encode(),
+                    "http://localhost:8913/" + endpoint,
+                    method="GET" if kind=="status" else "POST",
+                    data=(base64.b64decode(payload["wav"]) if speech else
+                          json.dumps(payload["spec"]).encode() if kind=="submit" else None),
                     headers={
                         "Authorization": "Bearer " + payload["token"],
                         "Content-Type": "audio/wav" if speech else "application/json",
@@ -115,8 +135,19 @@ with tempfile.TemporaryDirectory() as tmp:
             }""")
             page.locator("#run").click()
             page.get_by_text("Stopped after 7/16", exact=False).wait_for()
-            assert received == list(range(7))
-            assert page.locator("#saved").inner_text()=="7/16 journaled"
+            assert received.count(("submit", None)) == 1
+            run_id = next(value for kind,value in received if kind=="status")
+            p.kill()
+            p.wait()
+            p=start_worker()
+            gate.touch()
+            page.reload()
+            page.evaluate("""() => {window.chrome={runtime:{sendMessage:window.testBridge}};const original=Element.prototype.attachShadow;Element.prototype.attachShadow=function(s){return original.call(this,{mode:'open'})}}""")
+            page.add_script_tag(path=str(root / "extension/panel.js"))
+            page.locator("#connection summary").click()
+            page.locator("#token").fill(token)
+            page.evaluate("""async()=>{let img=new Image();img.src='/frame?number=0';await img.decode();document.querySelector('#cvat_canvas_background').getContext('2d').drawImage(img,0,0)}""")
+
             if args.command_wav:
                 page.locator("#cmd").fill("")
                 page.keyboard.down("Control")
@@ -132,12 +163,52 @@ with tempfile.TemporaryDirectory() as tmp:
             page.locator("#run").click()
             page.get_by_text("16/16 suggestions", exact=False).wait_for(timeout=20000)
             print(page.locator("[role=status]").inner_text(), set(methods))
-            assert received == list(range(16))
+            assert received.count(("submit", None)) == 1
+            assert ("resume",run_id) in received
+            assert all(value==run_id for kind,value in received if kind in ("status","pause","resume"))
+            print("Stopped at 7, reloaded browser, restarted worker and resumed the same run ID")
             assert page.locator("#saved").inner_text()=="16/16 journaled"
             if args.screenshot:
                 page.locator("aside").screenshot(path=args.screenshot)
             page.wait_for_function("""()=>document.querySelector('#cvat_canvas_background + canvas[aria-hidden="true"]')!==null""")
             assert set(methods) == {"GET"}
+            # Start another selection, then disconnect while the eighth frame is gated.
+            gate.unlink()
+            page.locator("#selection summary").click()
+            canvas = page.locator("aside canvas").bounding_box()
+            move(305,140)
+            page.mouse.down()
+            move(407,257)
+            page.mouse.up()
+            page.locator("#run").click()
+            page.get_by_text("7/16 journaled",exact=True).wait_for()
+            second_id = next(value for kind,value in reversed(received) if kind=="status")
+            assert second_id != run_id
+            page.close()
+            p.kill()
+            p.wait()
+            gate.touch()
+            p=start_worker()
+            # Only observe the restarted worker. No browser resubmission or resume request.
+            import time
+            from urllib.error import URLError
+            deadline=time.monotonic()+12
+            while time.monotonic()<deadline:
+                try:
+                    req=Request("http://127.0.0.1:8913/runs/"+second_id,
+                                headers={"Authorization":"Bearer "+token})
+                    with urlopen(req,timeout=2) as response:
+                        recovered=json.load(response)
+                    if recovered["status"]=="prepared":
+                        break
+                except URLError:
+                    pass
+                time.sleep(.05)
+            else:
+                raise AssertionError("Disconnected run did not finish after restart")
+            assert recovered["processed"]==16
+            assert recovered["spec"]["seed"] != [302,138,410,259]
+            print("Second selection finished unattended after closing the tab and killing the worker at seven frames.")
             b.close()
     finally:
         p.kill()

@@ -39,12 +39,27 @@ chrome.action.onClicked.addListener(async tab => {
     await chrome.scripting.executeScript({target,func:showJobStatus});
   }
 });
-chrome.runtime.onMessage.addListener((msg,sender,reply) => {
-  if (sender.url?.split(/[?#]/)[0] !== job || !["inspect","speech"].includes(msg.type)) return;
-  const speech=msg.type==="speech";
-  fetch("http://127.0.0.1:8913/"+(speech?"speech":"frame"),{method:"POST",redirect:"error",
-    headers:{"Content-Type":speech?"audio/wav":"application/json",Authorization:"Bearer "+msg.token},
-    body:speech?Uint8Array.from(atob(msg.wav),c=>c.charCodeAt(0)):JSON.stringify(msg.frame)}).then(async r=>{if(!r.ok)throw Error("Worker HTTP "+r.status);return r.json()})
-    .then(reply).catch(e=>reply({error:e.message}));
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (sender.url?.split(/[?#]/)[0] !== job) return;
+  const id = msg.run_id;
+  const routes = {submit: "run", speech: "speech"};
+  if (/^[0-9a-f]{32}$/.test(id)) {
+    routes.status = "runs/" + id;
+    routes.pause = routes.status + "/pause";
+    routes.resume = routes.status + "/resume";
+  }
+  if (!Object.hasOwn(routes, msg.type)) return;
+  const speech = msg.type === "speech";
+  let body;
+  if (speech) body = Uint8Array.from(atob(msg.wav), c => c.charCodeAt(0));
+  if (msg.type === "submit") body = JSON.stringify(msg.spec);
+  fetch("http://127.0.0.1:8913/" + routes[msg.type], {
+    method: msg.type === "status" ? "GET" : "POST", redirect: "error",
+    headers: {"Content-Type": speech ? "audio/wav" : "application/json", Authorization: "Bearer " + msg.token},
+    body
+  }).then(async response => {
+    if (!response.ok) throw Error("Worker HTTP " + response.status);
+    return response.json();
+  }).then(reply).catch(error => reply({error: error.message}));
   return true;
 });

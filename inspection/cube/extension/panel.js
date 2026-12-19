@@ -21,7 +21,7 @@
   <div class="line"><input id="cmd" aria-label="Command" placeholder="Track the cube"><button id="mic">Record command</button></div>
   <details id="selection"><summary>Select or review the cube</summary><p>Draw a tight box on frame 0.</p><canvas width="640" height="480"></canvas>
   <label id="review" hidden>Review frame <input id="slide" type="range" min="0" max="15" value="0"><output></output></label></details>
-  <details id="connection"><summary>Worker connection</summary><input aria-label="Worker token" type="password" autocomplete="off" id="token"></details>
+  <details id="connection"><summary>Worker connection</summary><p id="run-ref" hidden></p><input aria-label="Worker token" type="password" autocomplete="off" id="token"></details>
   <div class="actions"><button id="run" disabled>Run / resume</button><button id="stop" disabled>Stop</button><span id="saved"></span></div>
   <progress max="16" value="0" aria-label="Frames inspected"></progress><p role="status" aria-live="polite">Select the cube to prepare a read-only track.</p></section>`;
   const el=s=>root.querySelector(s), canvas=el("canvas"),ctx=canvas.getContext("2d");
@@ -78,7 +78,18 @@
     if(e.button!==2||!e.target.closest?.("#cvat_canvas_wrapper"))return;
     const now=performance.now();if(lastRight&&now-lastRight<400){toggle();lastRight=0}else lastRight=now;
   },{signal:controller.signal});
-  el("#stop").onclick=()=>{stopping=true;el("#stop").disabled=true;say("Stopping at frame boundary…")};
+  let runId=null;
+  async function request(type, fields={}){
+    const result=await chrome.runtime.sendMessage({type,run_id:runId,token:el("#token").value,...fields});
+    if(!result || result.error)throw Error(result?.error || "Worker unavailable");
+    return result;
+  }
+  async function pause(){
+    stopping=true;
+    el("#stop").disabled=true;
+    try{if(runId)await request("pause")}catch(error){say(error.message);stopping=false;el("#stop").disabled=false}
+  }
+  el("#stop").onclick=pause;
   function close(){controller.abort();outline.remove();clearInterval(timer);first?.close();host.remove()}
   const timer=setInterval(()=>{if(location.pathname!==path)close();else syncOverlay()},150);
   el("#close").onclick=toggle;
@@ -94,14 +105,16 @@
   function rect(end){return [Math.min(start[0],end[0]),Math.min(start[1],end[1]),Math.max(start[0],end[0]),Math.max(start[1],end[1])]}
   // Keep only non-secret selection state in tab session storage for browser reload.
   const key="harness.printed-cube.v1."+path;
+  const runKey=key+".submission";
+  runId=localStorage.getItem(runKey);
   image(0).then(createImageBitmap.bind(window)).then(pic=>{
     if(controller.signal.aborted){pic.close();return}
-    first=pic;seed=JSON.parse(sessionStorage.getItem(key)||"null");draw(first,seed);el("#run").disabled=!seed
+    first=pic;seed=JSON.parse(sessionStorage.getItem(key)||"null");draw(first,seed);el("#run").disabled=!seed && !runId
   }).catch(e=>say(e.message));
   canvas.onpointerdown=e=>{if(!busy&&first&&e.button===0){start=point(e);canvas.setPointerCapture(e.pointerId);draw(first)}};
   canvas.onpointermove=e=>{if(start)draw(first,rect(point(e)))};
   canvas.onpointercancel=()=>{start=null;if(first)draw(first,seed)};
-  canvas.onpointerup=e=>{if(!start)return;reviewed=[];scores=null;el("#saved").textContent="";el("progress").value=0;el("#review").hidden=true;seed=rect(point(e));start=null;draw(first,seed);sessionStorage.setItem(key,JSON.stringify(seed));el("#run").disabled=false};
+  canvas.onpointerup=e=>{if(!start)return;runId=null;el("#run-ref").hidden=true;localStorage.removeItem(runKey);reviewed=[];scores=null;el("#saved").textContent="";el("progress").value=0;el("#review").hidden=true;seed=rect(point(e));start=null;draw(first,seed);sessionStorage.setItem(key,JSON.stringify(seed));el("#run").disabled=false};
   async function wavFromRecording(blob) {
   const context = new AudioContext();
   try {
@@ -159,33 +172,51 @@
     }catch(e){keyCapture=false;stream?.getTracks().forEach(t=>t.stop());say(e.message);mic.disabled=false}
   };
   el("#run").onclick=async()=>{
-    if(busy||!seed||rec?.state==="recording"||mic.disabled)return;
+    if(busy||(!seed&&!runId)||rec?.state==="recording"||mic.disabled)return;
     busy=true;stopping=false;el("#stop").disabled=false;el("#run").disabled=true;mic.disabled=true;
     try{
-      const command=el("#cmd").value,token=el("#token").value;
-      if(command.trim().toLowerCase().replace(/\.$/,"")!=="track the cube")throw Error("Supported command: track the cube");
-      if(!token)throw Error("Enter the worker token first");
+      if(!el("#token").value)throw Error("Enter the worker token first");
       el("#selection").open=false;el("#connection").open=false;
       el("#review").hidden=true;
-      for(let i=reviewed.length;i<16;i++){
-        if(stopping)break;
-        const blob=await image(i), pic=await createImageBitmap(blob);
-        try{
-          const data=await new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(f.result.split(",")[1]);f.onerror=rej;f.readAsDataURL(blob)});
-          if(controller.signal.aborted || location.pathname!==path) return;
-          if(stopping)break;
-          const out=await chrome.runtime.sendMessage({type:"inspect",token,frame:{job:"2845121/4840523",command,seed,index:i,image:data,receipt:true}});
-          if(!out||out.error)throw Error(out?.error||"Worker unavailable");
-          if(out.frame!==i || !Number.isInteger(out.checkpoint?.saved) || out.checkpoint.saved<i+1 || out.checkpoint.saved>16)
-            throw Error("Worker checkpoint unavailable. Check the worker version before resuming.");
-          el("#saved").textContent=out.checkpoint.saved+"/16 journaled";
-          const thumb=document.createElement("canvas");thumb.width=32;thumb.height=24;
-          const small=thumb.getContext("2d");small.drawImage(pic,0,0,32,24);
-          draw(pic,out.box);reviewed.push({blob,box:out.box,sample:small.getImageData(0,0,32,24).data});el("progress").value=reviewed.length;if(out.scores)scores=out.scores;
-          say("Frame "+i+" · "+out.state);
-        }finally{pic.close()}
+      if(!runId){
+        const command=el("#cmd").value;
+        if(command.trim().toLowerCase().replace(/\.$/,"")!=="track the cube")throw Error("Supported command: track the cube");
+        const blob=await image(0);
+        const imageData=await new Promise((resolve,reject)=>{
+          const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(",")[1]);reader.onerror=reject;reader.readAsDataURL(blob);
+        });
+        if(controller.signal.aborted||location.pathname!==path)return;
+        const submitted=await request("submit",{spec:{job:"2845121/4840523",command,seed,image:imageData}});
+        runId=submitted.run_id;localStorage.setItem(runKey,runId);
       }
-      if(reviewed.length<16){say("Stopped after "+reviewed.length+"/16 frames. Run / resume continues this selection.");return}
+      let state=await request("status");
+      if(state.spec.job!=="2845121/4840523" || state.run_id!==runId)throw Error("Run does not match this job");
+      el("#run-ref").hidden=false;el("#run-ref").textContent="Run "+state.run_id;
+      seed=state.spec.seed;
+      el("#cmd").value=state.spec.command;
+      if(stopping)state=await request("pause");
+      else if(state.status==="paused")state=await request("resume");
+      while(!controller.signal.aborted && location.pathname===path){
+        el("#saved").textContent=state.processed+"/16 journaled";
+        el("progress").value=state.processed;
+        for(const out of state.results.slice(reviewed.length)){
+          const blob=await image(out.frame),pic=await createImageBitmap(blob);
+          try{
+            const thumb=document.createElement("canvas");thumb.width=32;thumb.height=24;
+            const small=thumb.getContext("2d");small.drawImage(pic,0,0,32,24);
+            reviewed.push({blob,box:out.box,sample:small.getImageData(0,0,32,24).data});
+            draw(pic,out.box);if(out.scores)scores=out.scores;
+          }finally{pic.close()}
+        }
+        if(state.status==="paused"){say("Stopped after "+state.processed+"/16 frames. Run / resume continues this selection.");return}
+        if(state.status==="failed"||state.status==="cancelled")throw Error("Worker "+state.status);
+        if(state.status==="prepared")break;
+        say("Tracking · "+state.processed+" of 16 frames");
+        await new Promise(resolve=>setTimeout(resolve,100));
+        if(controller.signal.aborted||location.pathname!==path)return;
+        state=await request("status");
+      }
+      if(controller.signal.aborted||location.pathname!==path)return;
       const visible=reviewed.filter(item=>item.box).length;
       say(visible+"/16 suggestions · Mean box IoU "+scores.mean_box_iou.toFixed(3)+" on "+scores.scored_frames+" reference frames · "+scores.at_50+" at IoU ≥ 0.5. No annotations saved.");
       el("#review").hidden=false;
