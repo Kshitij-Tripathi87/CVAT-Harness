@@ -194,7 +194,8 @@ class Sam3Backend:
         self,
         rgb: np.ndarray,
         *,
-        text_prompt: str,
+        text_prompt: str | None = None,
+        box_prompt_xyxy: tuple[int, int, int, int] | None = None,
         confidence_threshold: float | None = None,
     ) -> list[Sam3ImageCandidate]:
         if self._image_processor is None:
@@ -206,9 +207,11 @@ class Sam3Backend:
             or rgb.shape[2] != 3
         ):
             raise ValueError("SAM image input must be H x W x 3 RGB uint8")
-        prompt = text_prompt.strip()
-        if not prompt or len(prompt) > 256:
+        prompt = text_prompt.strip() if text_prompt is not None else None
+        if prompt is not None and (not prompt or len(prompt) > 256):
             raise ValueError("SAM text prompt must contain 1–256 characters")
+        if prompt is None and box_prompt_xyxy is None:
+            raise ValueError("SAM image segmentation requires a text or box prompt")
         threshold = (
             self.config.output_threshold
             if confidence_threshold is None
@@ -221,7 +224,14 @@ class Sam3Backend:
             from PIL import Image
 
             state = self._image_processor.set_image(Image.fromarray(rgb, mode="RGB"))
-            state = self._image_processor.set_text_prompt(prompt=prompt, state=state)
+            if prompt is not None:
+                state = self._image_processor.set_text_prompt(prompt=prompt, state=state)
+            if box_prompt_xyxy is not None:
+                height, width = rgb.shape[:2]
+                box = _positive_prompt_box(box_prompt_xyxy, width, height)[0]
+                state = self._image_processor.add_geometric_prompt(
+                    box=box, label=True, state=state
+                )
             state = state if state is not None else {}
             height, width = rgb.shape[:2]
             masks = _normalize_masks(state.get("masks", []), height, width)
@@ -350,14 +360,15 @@ class Sam3Backend:
                 "evict_cached_frame_outputs": True,
                 "output_prob_thresh": self.config.output_threshold,
             }
+            frame_sizes = [self._read_frame_size(frame) for frame in files]
             for item in self._video_predictor.handle_stream_request(stream_request):
                 index = int(item["frame_index"])
                 if not 0 <= index < frame_count:
                     raise Sam3BackendError("SAM returned a frame outside the active window")
                 output = item.get("outputs") or {}
+                width, height = frame_sizes[index]
                 masks = _normalize_masks(
-                    output.get("out_binary_masks", []),
-                    *self._read_frame_size(files[index])[::-1],
+                    output.get("out_binary_masks", []), height, width
                 )
                 object_ids = _as_numpy(output.get("out_obj_ids", [])).reshape(-1)
                 scores = _score_list(output.get("out_probs"), len(masks))
