@@ -46,7 +46,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // Only the authorized CVAT job origin may talk to the loopback worker.
   if (!CVAT_JOB.test(sender.url || "")) return;
   const id = msg.run_id;
-  const routes = {submit: "run", speech: "speech", jobs: "jobs", selection: "selection"};
+  const routes = {submit: "run", speech: "speech", jobs: "jobs", selection: "selection", command: "command"};
   if (/^[0-9a-f]{32}$/.test(id)) {
     routes.status = "runs/" + id;
     routes.pause = routes.status + "/pause";
@@ -56,7 +56,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const speech = msg.type === "speech";
   let body;
   if (speech) body = Uint8Array.from(atob(msg.wav), c => c.charCodeAt(0));
-  if (msg.type === "submit" || msg.type === "selection") body = JSON.stringify(msg.spec);
+  if (["submit", "selection", "command"].includes(msg.type)) body = JSON.stringify(msg.spec);
   fetch("http://127.0.0.1:8913/" + routes[msg.type], {
     method: ["status", "jobs"].includes(msg.type) ? "GET" : "POST", redirect: "error",
     headers: {"Content-Type": speech ? "audio/wav" : "application/json", Authorization: "Bearer " + msg.token},
