@@ -394,7 +394,8 @@ class PostgresStageStore:
             with connection.cursor() as cursor:
                 cursor.execute(
                     """
-                    SELECT state,attempts,max_attempts,fencing_token,output_json,
+                    SELECT state,attempts,max_attempts,fencing_token,organization_id,
+                           project_id,run_id,stage,available_at,output_json,
                            output_sha256,error_code,error_message
                     FROM harness_stage_jobs WHERE job_id=%s
                     """,
@@ -403,7 +404,10 @@ class PostgresStageStore:
                 row = cursor.fetchone()
         if row is None:
             raise KeyError(job_id)
-        state,attempts,max_attempts,token,output,digest,error_code,error_message = row
+        (
+            state,attempts,max_attempts,token,organization_id,project_id,run_id,
+            stage,available_at,output,digest,error_code,error_message,
+        ) = row
         if isinstance(output, str):
             output = json.loads(output)
         return StageSnapshot(
@@ -412,6 +416,11 @@ class PostgresStageStore:
             attempt=int(attempts),
             max_attempts=int(max_attempts),
             fencing_token=int(token),
+            organization_id=str(organization_id),
+            project_id=str(project_id),
+            run_id=str(run_id),
+            stage=str(stage),
+            available_at=float(available_at),
             output=output,
             output_sha256=digest,
             error_code=error_code,
