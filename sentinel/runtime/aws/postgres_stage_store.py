@@ -187,10 +187,10 @@ class PostgresStageStore:
                     """,
                     (current, current),
                 ).fetchall()
-                for job_id, token in expired:
+                for expired_job_id, token in expired:
                     self._event(
                         cursor,
-                        str(job_id),
+                        str(expired_job_id),
                         "stage.failed",
                         int(token),
                         None,
