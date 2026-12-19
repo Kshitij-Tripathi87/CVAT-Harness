@@ -524,4 +524,10 @@ Added during this implementation pass:
 - tests/test_stage_worker.py and tests/test_agent_catalog.py: worker idempotency, takeover, stale fencing, retry, artifact namespace, agent registration and tool permission tests.
 - The parallel P1 portable_sam3.py / portable_worker.py adds a bounded, read-only, manifest-driven public inspection sequence worker with a single-host journal and replay check. It is a qualification harness, not an HTTP service or distributed production worker.
 
-The first durable stage store is SQLite WAL for development and single-host qualification only. The AWS PostgreSQL/outbox/SQS adapters, production API, live SAM3 model test and GPU worker image remain next implementation gates. No AWS resources have been deployed, no real SAM weights have been run in this environment, and no customer CVAT write has been executed by this increment.
+Additional cloud runtime adapters now exist in code:
+- sentinel/runtime/aws/schema.sql + postgres_stage_store.py: PostgreSQL stage ledger with idempotent enqueue, FOR UPDATE SKIP LOCKED claims, leases, heartbeats, retries and fencing tokens.
+- sentinel/runtime/aws/sqs_outbox.py + sqs_worker.py: transactional-outbox publisher and exact-job SQS consumer. SQS is wake-up delivery only; the consumer checks tenant/project/run/stage identity against the authoritative DB row and claims that exact job.
+- sentinel/runtime/aws/s3_artifacts.py: tenant/project/run-scoped, content-addressed S3 artifacts requiring SSE-KMS and scope/digest verification on reads.
+- tests/test_aws_runtime.py and tests/test_postgres_stage_store.py: S3/SQS contracts and PostgreSQL lease/outbox integration tests. CI runs these against an ephemeral PostgreSQL 16 service.
+
+**Current qualification boundary:** SQLite WAL and local filesystem are tested development adapters; fake S3/SQS contract tests exist; the PostgreSQL integration suite has exposed a Postgres parameter-inference error in the targeted job filter, now fixed with an explicit text cast and a fresh CI run is in progress. The cloud adapters have not been deployed into an AWS account or exercised with live SQS/S3/KMS/IAM. No AWS GPU infrastructure has been created, no real SAM checkpoint has run in this environment, and no customer CVAT write has been executed by this increment.
