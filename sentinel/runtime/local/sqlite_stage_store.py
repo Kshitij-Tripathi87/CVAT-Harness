@@ -136,7 +136,7 @@ class SQLiteStageStore:
             ),
         )
 
-    def enqueue(self, request: StageJobRequest) -> str:
+    def enqueue(self, request: StageJobRequest, *, now: float | None = None) -> str:
         payload = dict(request.payload)
         payload_json = _canonical_json(payload)
         input_digest = _digest_json(
@@ -149,7 +149,7 @@ class SQLiteStageStore:
                 "capabilities": sorted(request.required_capabilities),
             }
         )
-        now = time.time()
+        current = time.time() if now is None else float(now)
         job_id = uuid.uuid4().hex
         with self._transaction() as db:
             try:
@@ -173,9 +173,9 @@ class SQLiteStageStore:
                         _canonical_json(sorted(request.required_capabilities)),
                         request.priority,
                         request.max_attempts,
-                        now,
-                        now,
-                        now,
+                        current,
+                        current,
+                        current,
                     ),
                 )
             except sqlite3.IntegrityError:
@@ -197,7 +197,7 @@ class SQLiteStageStore:
                 0,
                 None,
                 {"stage": request.stage, "input_digest": input_digest},
-                now,
+                current,
             )
         return job_id
 
