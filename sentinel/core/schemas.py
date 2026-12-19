@@ -133,6 +133,9 @@ class ContextSnapshot(Contract):
     """
 
     schema_version: Literal["context-snapshot.v1"] = "context-snapshot.v1"
+    organization_id: str | None = Field(default=None, min_length=1, max_length=128)
+    project_id: str | None = Field(default=None, min_length=1, max_length=128)
+    run_id: str | None = Field(default=None, min_length=1, max_length=128)
     task_id: int = Field(gt=0)
     job_id: int | None = Field(default=None, gt=0)
     frame_idx: int = Field(ge=0)
@@ -143,7 +146,10 @@ class ContextSnapshot(Contract):
     def superseded_by(self, current: "ContextSnapshot") -> bool:
         """True if anything a resolved command depends on has changed."""
         return (
-            self.task_id != current.task_id
+            self.organization_id != current.organization_id
+            or self.project_id != current.project_id
+            or self.run_id != current.run_id
+            or self.task_id != current.task_id
             or self.job_id != current.job_id
             or self.ontology_revision != current.ontology_revision
             or self.annotation_revision != current.annotation_revision
