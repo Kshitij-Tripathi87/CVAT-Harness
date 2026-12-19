@@ -14,13 +14,21 @@ def test_finalized_command_produces_read_only_plan(registry):
             "seed": [302, 138, 410, 259], "frame": 0}
     assert command_plan(data, registry) == {
         "action": "track_preview", "job": data["job"], "seed": data["seed"],
-        "frame_start": 0, "frame_end": 15,
+        "frame_start": 0, "frame_end": 15, "command": "track the cube",
     }
 
 
 def test_missing_selection_asks_operator(registry):
     result = command_plan({"job": "2845121/4840523", "command": "track the cube"}, registry)
     assert result["action"] == "ask_for_box"
+
+
+@pytest.mark.parametrize("command", ["Track this cube.", "Track the selected cube",
+                                     "Track the cube to the end"])
+def test_safe_paraphrases_preserve_canonical_operation(registry, command):
+    data = {"job": "2845121/4840523", "command": command,
+            "seed": [302, 138, 410, 259], "frame": 0}
+    assert command_plan(data, registry)["command"] == "track the cube"
 
 
 @pytest.mark.parametrize("updates", [
