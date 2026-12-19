@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import pytest
 
 from inspection.cube.runner import InspectionRunner, submission_key
