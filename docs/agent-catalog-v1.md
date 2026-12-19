@@ -160,11 +160,15 @@ Code currently present:
 - Bounded tool loop and strict tool registry with human/write risk exclusion.
 - `sam3_backend.py`, `sam3_tools.py`: lazy, local-checkpoint SAM3 image and SAM3.1 video adapters; typed internal `sam.segment_image` and `sam.track_window` tools.
 - `portable_sam3.py` and `portable_worker.py`: narrow, read-only, public-inspection worker pilot; source hashes, bounded JPEG sequence, local SQLite journal, frame checkpoint/replay and no CVAT write.
-- `sentinel/runtime/contracts.py`, `worker.py`, `sqlite_stage_store.py`, `artifacts.py`: portable stage contract, local WAL queue, lease/fencing, idempotent stage completion, retry and local content-addressed outputs.
+- `sentinel/runtime/contracts.py`, `worker.py`, `sqlite_stage_store.py`, `local/artifacts.py`: portable stage contract, local WAL queue, lease/fencing, idempotent stage completion, retry and local content-addressed outputs.
+- `sentinel/runtime/aws/schema.sql` and `postgres_stage_store.py`: PostgreSQL stage/outbox schema and fenced StageStore implementation.
+- `sentinel/runtime/aws/sqs_outbox.py` and `sqs_worker.py`: SQS notification publisher and exact-job consumer with authoritative identity validation and visibility heartbeats.
+- `sentinel/runtime/aws/s3_artifacts.py`: scoped content-addressed S3 artifacts with SSE-KMS.
+- CI now includes a PostgreSQL 16 service and runs PostgreSQL/S3/SQS adapter contract tests.
 - `sentinel/agent/catalog.py`: versioned agent releases and per-agent tool allow-lists. Availability is conditional on registered tools, runtime capabilities and approved model roles.
 
 Not yet implemented/deployed:
-- Cloud PostgreSQL/outbox/SQS adapters and production AWS IaC.
+- AWS infrastructure as code, ECR worker image and a live AWS API/GPU deployment.
 - Live SAM3 weights and GPU worker qualification.
 - Production detector, optical-flow worker, unified mask/polygon geometry tools, full QA/reviewer worker.
 - Full CVAT context/ontology tool registration and tenant-scoped cloud connection service.
