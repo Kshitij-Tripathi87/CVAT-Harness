@@ -209,7 +209,7 @@ class PostgresStageStore:
                         OR (state='running' AND lease_expires_at<=%s)
                     )
                     AND attempts<max_attempts
-                    AND (%s IS NULL OR job_id=%s)
+                    AND (%s::text IS NULL OR job_id=%s)
                     AND required_capabilities <@ %s::jsonb
                     ORDER BY priority DESC,created_at ASC
                     LIMIT 1
