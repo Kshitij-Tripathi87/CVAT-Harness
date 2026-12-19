@@ -114,6 +114,14 @@ class S3ArtifactStore:
         metadata = response.get("Metadata") or {}
         if metadata.get("sha256") != ref.sha256:
             raise IOError("S3 artifact metadata digest verification failed")
+        if (
+            metadata.get("organization-id") != scope_parts[0]
+            or metadata.get("project-id") != scope_parts[1]
+            or metadata.get("run-id") != scope_parts[2]
+        ):
+            raise PermissionError("S3 artifact metadata scope does not match the requested run")
         if response.get("ServerSideEncryption") not in ("aws:kms", "aws:kms:dsse"):
             raise IOError("S3 artifact is not encrypted with KMS")
+        if response.get("SSEKMSKeyId") != self.kms_key_id:
+            raise IOError("S3 artifact was not encrypted with the configured KMS key")
         return payload
