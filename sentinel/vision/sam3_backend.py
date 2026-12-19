@@ -110,6 +110,8 @@ def _as_numpy(value: Any) -> np.ndarray:
 
 def _normalize_masks(value: Any, height: int, width: int) -> np.ndarray:
     masks = _as_numpy(value)
+    if masks.size == 0:
+        return np.zeros((0, height, width), dtype=bool)
     if masks.ndim == 4 and masks.shape[1] == 1:
         masks = masks[:, 0]
     if masks.ndim == 2:
