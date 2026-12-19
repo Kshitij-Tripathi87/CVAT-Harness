@@ -82,7 +82,7 @@ class API(TestCase):
         self.store = TestStore()
         app.dependency_overrides[Store] = lambda: self.store
         self.addCleanup(app.dependency_overrides.clear)
-        self.enterContext(patch.dict(os.environ, HARNESS_TOKENS="anonymous:" + "a" * 40 + ",bob:" + "b" * 40))
+        self.enterContext(patch.dict(os.environ, HARNESS_TOKENS="local:" + "a" * 40 + ",bob:" + "b" * 40))
         self.client = self.enterContext(TestClient(app))
         self.headers = {"Authorization": "Bearer " + "a" * 40, "Idempotency-Key": "unit"}
 
@@ -96,14 +96,14 @@ class API(TestCase):
         self.assertFalse(self.store.rows)
 
     def test_individual_identity_is_required(self):
-        # bob is authenticated but not authorized for anonymous's project.
+        # bob is authenticated but not authorized for the local user's configured project.
         bob = {"Authorization": "Bearer " + "b" * 40, "Idempotency-Key": "unit"}
         self.assertEqual(self.client.post("/v1/runs", json=INPUT, headers=bob).status_code, 403)
         self.assertFalse(self.store.rows)
         record = self.submit().json()
         self.assertEqual(self.client.get("/v1/runs/" + record["id"], headers=bob).status_code, 403)
         # a malformed token list grants nothing
-        with patch.dict(os.environ, HARNESS_TOKENS="anonymous:short"):
+        with patch.dict(os.environ, HARNESS_TOKENS="local:short"):
             self.assertEqual(self.submit().status_code, 401)
 
     def test_fail_closed_and_redaction(self):
