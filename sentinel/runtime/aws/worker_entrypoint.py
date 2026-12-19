@@ -75,6 +75,11 @@ class AwsWorkerSettings:
             raise ValueError("worker capabilities must include cpu or gpu")
         if "gpu" in caps and "cpu" not in caps:
             raise ValueError("GPU workers must also advertise cpu for geometry and orchestration stages")
+        sam_caps = {"vision.sam3.image", "vision.sam3.video"}.intersection(caps)
+        if sam_caps and not {"gpu", "cuda"}.issubset(caps):
+            raise ValueError("SAM3 worker profiles must explicitly advertise gpu and cuda")
+        if len(sam_caps) > 1:
+            raise ValueError("run SAM image and SAM video as separate worker processes to bound VRAM")
         lease_seconds = float(env.get("PVH_STAGE_LEASE_SECONDS", "60"))
         visibility = int(env.get("PVH_SQS_VISIBILITY_SECONDS", "180"))
         if lease_seconds <= 0 or visibility <= lease_seconds or visibility > 43200:
