@@ -35,6 +35,8 @@ class StageWorker:
     Worker handlers must be idempotent and stage outputs must contain artifact
     references rather than raw image/mask arrays. Non-idempotent CVAT mutation is
     handled by a separate commit service and cannot be registered here.
+    stage_timeout_seconds is checked after handler return; a process/container
+    supervisor is still required for a hard kill of a hung native model call.
     """
 
     def __init__(
@@ -45,6 +47,7 @@ class StageWorker:
         artifacts: ArtifactStore | None = None,
         retry_delay_seconds: float = 2.0,
         heartbeat_fraction: float = 0.30,
+        clock: Callable[[], float] | None = None,
     ):
         if retry_delay_seconds < 0:
             raise ValueError("retry delay cannot be negative")
@@ -55,6 +58,7 @@ class StageWorker:
         self.artifacts = artifacts
         self.retry_delay_seconds = retry_delay_seconds
         self.heartbeat_fraction = heartbeat_fraction
+        self.clock = clock or time.time
         self._handlers: dict[str, StageHandler] = {}
 
     def register(self, stage: str, handler: StageHandler) -> None:
@@ -73,11 +77,12 @@ class StageWorker:
 
     def run_once(self, *, now: float | None = None) -> bool:
         """Claim and execute one stage. Returns False when no compatible work exists."""
+        current_time = self.clock() if now is None else float(now)
         lease = self.store.claim(
             self.profile.worker_id,
             self.profile.capabilities,
             lease_seconds=self.profile.lease_seconds,
-            now=now,
+            now=current_time,
         )
         if lease is None:
             return False
@@ -113,6 +118,7 @@ class StageWorker:
             renewed = self.store.heartbeat(
                 current_lease,
                 lease_seconds=self.profile.lease_seconds,
+                now=self.clock(),
             )
             with holder_lock:
                 holder["lease"] = renewed
@@ -154,7 +160,7 @@ class StageWorker:
             digest = sha256(encoded.encode("utf-8")).hexdigest()
             with holder_lock:
                 current_lease = holder["lease"]
-            self.store.complete(current_lease, dict(output), digest)
+            self.store.complete(current_lease, dict(output), digest, now=self.clock())
         except LeaseLost:
             heartbeat_stop.set()
             thread.join(timeout=2.0)
@@ -166,7 +172,7 @@ class StageWorker:
                 raise LeaseLost("stage lease was lost before retry could be recorded") from None
             with holder_lock:
                 current_lease = holder["lease"]
-            base = time.time() if now is None else float(now)
+            base = self.clock() if now is None else float(now)
             self.store.retry(
                 current_lease,
                 exc.code,
@@ -185,7 +191,7 @@ class StageWorker:
                 current_lease,
                 "STAGE_EXCEPTION",
                 type(exc).__name__,
-                now=time.time() if now is None else float(now),
+                now=self.clock() if now is None else float(now),
             )
         finally:
             heartbeat_stop.set()
