@@ -78,6 +78,21 @@ class InspectionRunner:
         if t:
             t.join(timeout)
 
+    def resume_unfinished(self) -> list[str]:
+        """Restart runs left in ``running`` by a previous process (server-owned)."""
+        rows = self.ledger.db.execute(
+            "SELECT job_id FROM jobs WHERE status = 'running' ORDER BY created_at"
+        ).fetchall()
+        resumed = [row[0] for row in rows]
+        for run_id in resumed:
+            self.start(run_id)
+        return resumed
+
+    def drain(self, timeout: float = 10.0) -> None:
+        """Shutdown: wait briefly for in-flight runs; leases keep the rest resumable."""
+        for run_id in list(self._threads):
+            self.join(run_id, timeout=timeout)
+
     # -- execution --------------------------------------------------------
     def _run(self, run_id: str) -> None:
         job = self.ledger.job(run_id)

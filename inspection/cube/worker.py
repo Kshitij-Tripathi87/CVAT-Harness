@@ -8,6 +8,7 @@ and owned by the server (see runner.py); closing the browser stops polling only.
 import argparse
 import base64
 from contextlib import closing
+from contextlib import asynccontextmanager
 from io import BytesIO
 import wave
 import hashlib
@@ -187,12 +188,18 @@ def app(workers, registry, token, runner, ledger):
                 return user
         raise HTTPException(403)
 
-    api = FastAPI(
-        docs_url=None, redoc_url=None, openapi_url=None, dependencies=[Depends(auth)]
-    )
+    @asynccontextmanager
+    async def lifespan(_app):
+        runner.start()  # server owns work: recover and resume unfinished runs
+        try:
+            yield
+        finally:
+            runner.stop()
 
-    api.add_event_handler("startup", runner.start)
-    api.add_event_handler("shutdown", runner.stop)
+    api = FastAPI(
+        docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan,
+        dependencies=[Depends(auth)],
+    )
 
     @api.get("/jobs")
     async def jobs():
@@ -248,9 +255,8 @@ def app(workers, registry, token, runner, ledger):
             if data.get("user", user) != user:
                 raise HTTPException(403)
             worker = workers[data["job"]]
-            if worker.job.key != "2845121/4840523" or (worker.job.frame_start, worker.job.frame_end) != (0, 16):
-                raise ValueError("unqualified job")
             # Validate the selected Cloud frame, box and command before queuing.
+            # The worker enforces its own permitted command and half-open frame range.
             worker.step(0, base64.b64decode(data["image"], validate=True), data["seed"], data["command"])
             run_id, created = runner.submit(user, worker, data["seed"])
             return {"run_id": run_id, "created": created, "job": worker.job.key}
