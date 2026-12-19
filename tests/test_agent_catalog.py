@@ -40,7 +40,11 @@ def test_default_catalog_only_enables_agents_with_registered_internal_tools():
             handler=lambda args, _ctx: Result(value=args.query),
         )
     )
-    catalog = build_agent_catalog(registry)
+    catalog = build_agent_catalog(
+        registry,
+        runtime_capabilities=frozenset({"vision.sam3.image"}),
+        available_model_roles=frozenset({"sam3-image"}),
+    )
 
     image_agent = catalog.availability("vision.segmentation.sam3")
     video_agent = catalog.availability("vision.temporal.sam3")
@@ -177,3 +181,21 @@ def test_agent_availability_checks_runtime_and_approved_model_profiles():
     assert availability.available is False
     assert availability.missing_runtime_capabilities == ("vision.sam3.image",)
     assert availability.missing_model_roles == ("sam3-image",)
+
+
+def test_enabled_agent_is_not_available_until_runtime_and_model_profiles_are_probed():
+    registry = ToolRegistry()
+    registry.register(
+        Tool(
+            name="sam.segment_image",
+            description="segment a frame",
+            input_schema=Args,
+            output_schema=Result,
+            risk="inference",
+            handler=lambda args, _ctx: Result(value=args.query),
+        )
+    )
+    catalog = build_agent_catalog(registry)
+    availability = catalog.availability("vision.segmentation.sam3")
+    assert availability.available is False
+    assert availability.reason == "runtime capability probe has not completed"
