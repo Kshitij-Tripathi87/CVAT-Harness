@@ -309,20 +309,15 @@ S3 (cloud) or a customer-configured local object store/filesystem (on-prem) hold
 
 ## 10. AWS cloud deployment
 
-### Initial architecture
+### Deployment sequence: qualification cell first, production control plane second
 
-    User -> WAF/TLS -> Application Load Balancer -> ECS Fargate API
-                                                   |-> RDS PostgreSQL
-                                                   |-> SQS + DLQ
-                                                   |-> Secrets Manager / KMS
-                                                   |-> S3 artifacts
-                                                   |-> CPU worker service
-    Private EC2 GPU worker capacity <-> SQS / S3 / PostgreSQL / CVAT API
-    API, CPU and GPU workers -> CloudWatch logs / metrics / alarms
+**AWS Q0 — one ephemeral GPU qualification cell (first cloud execution).** Do not begin by standing up an always-on SaaS estate. Start with one private, short-lived Linux GPU instance launched only for the authorized public-data SAM3 qualification job. Pre-stage the signed worker image and approved checkpoint, expose no inbound public listener, use SSM/controlled operator access, and terminate the instance after recording its evidence and cost receipt. Use encrypted S3 only for approved input/output artifacts and minimal run manifest; use instance role, KMS and CloudWatch. This first cell can run the existing portable_worker.py read-only sequence with its local SQLite journal on the instance volume. It is a model/geometry/replay proof, not the production multi-tenant API. Avoid RDS, NAT Gateway, EKS, ALB and always-on GPU capacity at Q0. A no-egress policy and local weights must be verified before the model loads.
 
-**Starting deployment choice:** ECS Fargate for stateless API and lightweight CPU worker/control services; a private EC2 GPU Auto Scaling Group using ECS capacity providers for SAM3/large model workers; RDS PostgreSQL; SQS + DLQ; S3; ECR; Secrets Manager; KMS; CloudWatch; ALB/WAF. Do not start with EKS. Start with one GPU instance, one SAM3 worker process and low queue concurrency. Increase only after representative load tests.
+**AWS Q1 — thin hosted API and durable control plane.** Once the single-worker contract is proven, add authenticated API/control plane on ECS Fargate, RDS PostgreSQL, SQS standard queues + DLQ, S3 artifacts, ECR, Secrets Manager, KMS, CloudWatch, ALB/WAF and least-privilege task roles. This is where the portable StageStore protocol gains its PostgreSQL implementation, the transactional outbox sends wake-up messages to SQS, and workers claim DB leases with fencing tokens. SQS is transport, not the authoritative job ledger; at-least-once delivery means duplicate delivery must remain safe. Start one private GPU worker service with one SAM process/session per GPU. Keep CPU decode/geometry/QA workers separate from GPU inference.
 
-AWS G6e instances with NVIDIA L40S 48 GB are a reasonable first candidate for SAM3 benchmarking. G6/L4 24 GB may work for lighter profiles but must be tested against the exact SAM3 checkpoint and window size. Instance family listing for ap-south-1 does not guarantee available capacity, account quota or availability-zone placement. Confirm account quota, launch capacity, supported AMI/driver/CUDA combination, current pricing and storage/network costs before creating anything. No EC2 GPU, NAT Gateway, EKS, RDS production tier or paid resource is created by this planning commit.
+**AWS Q2 — measured pilot capacity.** Add a private EC2 GPU Auto Scaling Group / ECS capacity provider only after one GPU has passed end-to-end replay, VRAM and throughput checks. Do not start with EKS. Add queue-based scale-out, reserved capacity, multi-tenant quotas, backups, alarms, RDS availability and multiple GPU workers only when concurrency measurements require them.
+
+AWS G6e instances with NVIDIA L40S 48 GB are a candidate for the first SAM3 benchmark; G6/L4 24 GB may work for lighter profiles but must be tested against the exact checkpoint, resolution, object count and window size. An instance family being listed in ap-south-1 does not guarantee account quota, regional capacity, Availability Zone placement or pricing. Confirm all of those, driver/CUDA compatibility, storage/network costs, and a hard application job budget before creating anything. AWS Budgets alerts are not hard spend caps. This planning/code work has created no AWS resources and incurred no infrastructure charges.
 
 ### Network and isolation
 
@@ -459,21 +454,21 @@ Do not reorganize the entire repository in one refactor. New packages should wra
 
 ### C0 — Architecture and contract baseline
 
-Deliver: this plan, agent catalogue, environment profile schema, SAM adapter contract, internal tool design, PR update and repository workspace map.
+Deliver: this plan, versioned agent catalog, runtime capability profiles, SAM backend/tool contract, internal ToolRegistry policy, portable worker qualification package and repository workspace map.
 
 Exit: every planned agent has a responsibility, allowed tools, input/output contract, resource budget and non-permitted actions; cloud and local use the same run/agent schema.
 
-### C1 — Real vision backend on AWS
+### C1 — Real SAM3 read-only qualification
 
-Deliver: real SAM3.1 video wrapper, image wrapper where required, real detector interface, mask-to-canonical proposals, bounded window worker, source/model hashes and performance metrics. Run on one private AWS GPU worker against a disposable CVAT Online job. VLM is optional; first test direct selected-box/point prompts and deterministic commands.
+Deliver: signed/approved checkpoint and licence receipt, upstream revision pin, one private ephemeral GPU qualification cell, direct SAM3.1 video adapter, exact frame/mask/RLE/box/polygon evidence, bounded windows, local pause/replay journal and model/runtime evidence. Use public data only, no CVAT mutation. The existing portable_worker.py is the first narrow qualification entry point; the general agent-facing SAM tools remain separately typed.
 
-Exit: one real video completes bounded windows, maintains Harness track IDs, recovers a killed worker from checkpoint, emits masks/boxes/polygons and has no CVAT writes before human approval.
+Exit: a real GPU run completes an approved short clip, all source frame hashes match, every frame has a result or explicit empty/uncertain state, mask geometry is independently inspected, replay is deterministic or quarantined, model/driver/VRAM/latency/cost are recorded, and no write path is available. Fake-provider CI is not a real SAM score.
 
 ### C2 — Full hosted worker backend
 
-Deliver: RDS schema/migrations, transactional outbox, SQS queues/DLQ, lease/fencing, heartbeats, artifact store, worker supervisor, API/SSE, quota/resource scheduler, GPU process lifecycle and reconciliation service.
+Deliver: PostgreSQL schema/migrations, transactional outbox, SQS queues/DLQ, lease/fencing, heartbeat, artifact store, portable StageWorker entrypoint, worker supervisor, API/SSE, quota/resource scheduler, GPU lifecycle and reconciliation service.
 
-Exit: duplicate delivery and worker death do not duplicate outputs; expired lease cannot publish; RDS + queue restart recovers; 1/5/10 concurrent jobs benchmarked; one GPU worker never exceeds measured VRAM limit.
+Exit: duplicate SQS delivery and worker death do not duplicate outputs; expired workers cannot publish; database/outbox/queue restart recovers; 1/5/10 concurrent jobs benchmarked; one GPU worker stays inside measured VRAM and wall-time budgets.
 
 ### C3 — CVAT integration and supervised annotation release
 
@@ -519,6 +514,14 @@ Keep training, calibration and test splits grouped by complete video/source. Pub
 
 ## 18. What exists today versus what this plan adds
 
-Existing feat/sentinel-harness code provides useful foundations: typed tool registry, bounded agent loop, factory qualification, context freshness, proposal ledger, approval-bound writeback, CVAT SDK adapters, geometry, tracker, dataset admission and evaluation utilities. The current deterministic BlobDetector and VirtualSam remain stand-ins. The narrow inspection/cube Bedrock/AgentCore worker is a public read-only demonstration; it is not the production multi-agent backend.
+Existing feat/sentinel-harness code provides the typed tool registry, bounded agent loop, engineer-owned recipe/factory qualification, context freshness, proposal ledger, approval-bound writeback, CVAT SDK adapters, geometry/tracker, dataset admission and evaluation utilities. The current legacy deterministic BlobDetector and VirtualSam remain stand-ins, not production models.
 
-The first implementation increment after this architecture baseline is the lazy SAM3/SAM3.1 backend adapter plus internal typed SAM tools and mocked contract tests. The next increment is the durable runtime/worker abstraction and cloud resource implementation. No AWS service or paid infrastructure is deployed by this planning commit.
+Added during this implementation pass:
+- docs/agent-catalog-v1.md and sentinel/agent/catalog.py: versioned agent release profiles, per-agent tool allow-lists, and availability checks against actual registered tools, runtime capabilities and approved model roles.
+- sentinel/vision/sam3_backend.py + sam3_tools.py: lazy local-checkpoint SAM3 image/SAM3.1 video adapter, direct typed backend tools and mask artifact outputs.
+- tests/test_sam3_backend.py and tests/test_sam3_tools.py: fake SDK contract tests; they do not require weights or GPU and do not prove segmentation quality.
+- sentinel/runtime/contracts.py, worker.py, sqlite_stage_store.py and local/artifacts.py: portable StageStore/ArtifactStore contracts, local WAL lease/fencing/retry worker and content-addressed development artifact storage.
+- tests/test_stage_worker.py and tests/test_agent_catalog.py: worker idempotency, takeover, stale fencing, retry, artifact namespace, agent registration and tool permission tests.
+- The parallel P1 portable_sam3.py / portable_worker.py adds a bounded, read-only, manifest-driven public inspection sequence worker with a single-host journal and replay check. It is a qualification harness, not an HTTP service or distributed production worker.
+
+The first durable stage store is SQLite WAL for development and single-host qualification only. The AWS PostgreSQL/outbox/SQS adapters, production API, live SAM3 model test and GPU worker image remain next implementation gates. No AWS resources have been deployed, no real SAM weights have been run in this environment, and no customer CVAT write has been executed by this increment.
