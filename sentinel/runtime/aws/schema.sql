@@ -4,7 +4,7 @@
 CREATE TABLE IF NOT EXISTS harness_stage_jobs (
     job_id TEXT PRIMARY KEY,
     idempotency_key TEXT NOT NULL UNIQUE,
-    input_digest CHAR(64) NOT NULL,
+    input_digest VARCHAR(64) NOT NULL,
     organization_id TEXT NOT NULL,
     project_id TEXT NOT NULL,
     run_id TEXT NOT NULL,
@@ -22,7 +22,7 @@ CREATE TABLE IF NOT EXISTS harness_stage_jobs (
     lease_expires_at DOUBLE PRECISION,
     fencing_token BIGINT NOT NULL DEFAULT 0,
     output_json JSONB,
-    output_sha256 CHAR(64),
+    output_sha256 VARCHAR(64),
     error_code TEXT,
     error_message TEXT,
     created_at DOUBLE PRECISION NOT NULL,
