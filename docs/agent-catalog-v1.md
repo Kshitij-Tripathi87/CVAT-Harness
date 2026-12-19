@@ -168,7 +168,7 @@ Code currently present:
 - `sentinel/agent/catalog.py`: versioned agent releases and per-agent tool allow-lists. Availability is conditional on registered tools, runtime capabilities and approved model roles.
 
 Not yet implemented/deployed:
-- AWS infrastructure as code, ECR worker image and a live AWS API/GPU deployment.
+- AWS infrastructure as code, an actual ECR release built from generated hash-locked dependency/SAM wheel artifacts, a MinIO-compatible encrypted artifact adapter and live AWS API/GPU deployment.
 - Live SAM3 weights and GPU worker qualification.
 - Production detector, optical-flow worker, unified mask/polygon geometry tools, full QA/reviewer worker.
 - Full CVAT context/ontology tool registration and tenant-scoped cloud connection service.
