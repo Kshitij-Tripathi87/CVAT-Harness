@@ -19,6 +19,9 @@ from sentinel.vision.sam3_tools import register_sam3_tools
 
 def context() -> ContextSnapshot:
     return ContextSnapshot(
+        organization_id="org-1",
+        project_id="project-1",
+        run_id="run-1",
         task_id=101,
         job_id=202,
         frame_idx=0,
