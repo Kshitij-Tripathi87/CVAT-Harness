@@ -94,13 +94,14 @@ class StageWorker:
             raise ValueError("inference workers cannot enqueue CVAT mutation stages")
         return self.store.enqueue(request)
 
-    def run_once(self, *, now: float | None = None) -> bool:
+    def run_once(self, *, job_id: str | None = None, now: float | None = None) -> bool:
         """Claim and execute one stage. Returns False when no compatible work exists."""
         current_time = self.clock() if now is None else float(now)
         lease = self.store.claim(
             self.profile.worker_id,
             self.profile.capabilities,
             lease_seconds=self.profile.lease_seconds,
+            job_id=job_id,
             now=current_time,
         )
         if lease is None:
