@@ -167,3 +167,48 @@ def test_local_artifact_store_is_content_addressed_and_namespace_scoped(tmp_path
     other = LocalArtifactStore(tmp_path / "artifacts", namespace="tenant-b")
     with pytest.raises(PermissionError):
         other.get(ref)
+
+
+def test_local_artifact_store_enforces_organization_project_run_scope(tmp_path):
+    store = LocalArtifactStore(tmp_path / "scoped-artifacts", namespace="harness")
+    scope = {"organization_id": "org-a", "project_id": "project-1", "run_id": "run-1"}
+    ref = store.put(b"private-mask", media_type="application/octet-stream", scope=scope)
+
+    assert "/org-a/project-1/run-1/" in ref.uri
+    assert store.get(ref, scope=scope) == b"private-mask"
+
+    other_project = {**scope, "project_id": "project-2"}
+    with pytest.raises(PermissionError, match="outside"):
+        store.get(ref, scope=other_project)
+    with pytest.raises(PermissionError, match="outside"):
+        store.get(ref)
+
+
+def test_stage_context_uses_lease_identity_for_artifact_scope(tmp_path):
+    store = SQLiteStageStore(tmp_path / "context.db")
+    worker = StageWorker(
+        store,
+        WorkerProfile(worker_id="cpu-worker", capabilities=frozenset({"cpu"})),
+        artifacts=LocalArtifactStore(tmp_path / "ctx-artifacts", namespace="harness"),
+    )
+    job_id = worker.enqueue(request(key="context-artifact-001"))
+    captured = {}
+
+    def handler(ctx):
+        ref = ctx.put_artifact(b"frame-preview", media_type="image/png")
+        captured["uri"] = ref.uri
+        captured["bytes"] = ctx.get_artifact(ref)
+        captured["scope"] = ctx.artifact_scope
+        return {"artifact_uri": ref.uri, "sha256": ref.sha256}
+
+    worker.register("decode", handler)
+    assert worker.run_once()
+    snapshot = store.get(job_id)
+    assert snapshot.state == "succeeded"
+    assert captured["bytes"] == b"frame-preview"
+    assert captured["scope"] == {
+        "organization_id": "org-1",
+        "project_id": "project-1",
+        "run_id": "run-1",
+    }
+    assert "/org-1/project-1/run-1/" in captured["uri"]
