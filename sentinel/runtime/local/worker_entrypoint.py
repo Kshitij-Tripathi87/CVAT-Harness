@@ -183,7 +183,9 @@ def main() -> None:
                 close()
             except Exception as exc:
                 LOGGER.error("local worker resource shutdown failed (%s)", type(exc).__name__)
-        worker.store.close()
+        close_store = getattr(worker.store, "close", None)
+        if callable(close_store):
+            close_store()
     LOGGER.info("local worker stopped")
 
 
