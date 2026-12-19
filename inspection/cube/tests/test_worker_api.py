@@ -1,17 +1,12 @@
 """FastAPI-level contract tests for the registry-driven worker endpoints."""
 
+import base64
 import json
 import sys
 from unittest.mock import MagicMock
 
-import base64
-
 import cv2
 import numpy as np
-
-_ok, _buf = cv2.imencode(".png", np.zeros((8, 8, 3), np.uint8))
-IMAGE = base64.b64encode(_buf.tobytes()).decode()
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -19,6 +14,9 @@ from inspection.cube.jobs import JobRegistry
 from inspection.cube.cube_runs import CubeRuns
 from inspection.cube.worker import app
 from sentinel.core.ledger import Ledger
+
+_ok, _buf = cv2.imencode(".png", np.zeros((8, 8, 3), np.uint8))
+IMAGE = base64.b64encode(_buf.tobytes()).decode()
 
 TOKEN = "t" * 40
 
