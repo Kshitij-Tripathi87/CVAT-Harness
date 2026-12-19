@@ -199,3 +199,39 @@ def test_enabled_agent_is_not_available_until_runtime_and_model_profiles_are_pro
     availability = catalog.availability("vision.segmentation.sam3")
     assert availability.available is False
     assert availability.reason == "runtime capability probe has not completed"
+
+
+def test_geometry_and_pixel_tracker_agents_enable_without_vlm_or_gpu():
+    registry = ToolRegistry()
+    registry.register(
+        Tool(
+            name="geometry.prepare_mask",
+            description="canonical mask geometry",
+            input_schema=Args,
+            output_schema=Result,
+            risk="prepare",
+            handler=lambda args, _ctx: Result(value=args.query),
+        )
+    )
+    registry.register(
+        Tool(
+            name="track.optical_flow",
+            description="CPU mask propagation",
+            input_schema=Args,
+            output_schema=Result,
+            risk="inference",
+            handler=lambda args, _ctx: Result(value=args.query),
+        )
+    )
+    catalog = build_agent_catalog(
+        registry,
+        runtime_capabilities=frozenset({"geometry", "vision.optical-flow"}),
+        available_model_roles=frozenset(),
+    )
+    geometry = catalog.availability("vision.geometry")
+    pixel = catalog.availability("vision.pixel_tracker")
+    assert geometry.available is True
+    assert pixel.available is True
+    assert "vision.geometry" in geometry.agent_id
+    assert catalog.get("vision.pixel_tracker").requires_vlm is False
+    assert catalog.get("vision.pixel_tracker").uses_gpu is False
