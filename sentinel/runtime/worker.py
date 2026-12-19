@@ -13,6 +13,7 @@ from sentinel.runtime.contracts import (
     LeaseLost,
     RetryableStageError,
     StageJobRequest,
+    ArtifactRef,
     StageLease,
     StageStore,
     WorkerProfile,
@@ -27,6 +28,24 @@ class StageContext:
     lease: StageLease
     artifacts: ArtifactStore | None
     heartbeat: Callable[[], StageLease]
+
+    @property
+    def artifact_scope(self) -> dict[str, str]:
+        return {
+            "organization_id": self.lease.organization_id,
+            "project_id": self.lease.project_id,
+            "run_id": self.lease.run_id,
+        }
+
+    def put_artifact(self, payload: bytes, *, media_type: str) -> ArtifactRef:
+        if self.artifacts is None:
+            raise RuntimeError("this worker has no artifact store configured")
+        return self.artifacts.put(payload, media_type=media_type, scope=self.artifact_scope)
+
+    def get_artifact(self, ref: ArtifactRef) -> bytes:
+        if self.artifacts is None:
+            raise RuntimeError("this worker has no artifact store configured")
+        return self.artifacts.get(ref, scope=self.artifact_scope)
 
 
 class StageWorker:
