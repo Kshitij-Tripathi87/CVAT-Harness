@@ -111,6 +111,8 @@ class AgentCatalog:
         release = self.get(agent_id)
         registered = set(self.tools.names())
         missing = tuple(name for name in release.tool_allowlist if name not in registered)
+        runtime_unprobed = self.runtime_capabilities is None and bool(release.required_runtime_capabilities)
+        model_unprobed = self.available_model_roles is None and bool(release.required_model_roles)
         missing_capabilities = (
             tuple(name for name in release.required_runtime_capabilities if name not in self.runtime_capabilities)
             if self.runtime_capabilities is not None else ()
@@ -123,16 +125,28 @@ class AgentCatalog:
             reason = "agent release is not enabled in this software build"
         elif missing:
             reason = "one or more required tools are not registered"
+        elif runtime_unprobed:
+            reason = "runtime capability probe has not completed"
         elif missing_capabilities:
             reason = "required runtime capabilities are unavailable"
+        elif model_unprobed:
+            reason = "approved model registry has not been probed"
         elif missing_models:
             reason = "one or more required model roles are not approved and available"
         else:
-            reason = "registered tools and probed runtime requirements are available"
+            reason = "registered tools and probed runtime/model requirements are available"
+        available = (
+            release.status == "enabled"
+            and not missing
+            and not runtime_unprobed
+            and not missing_capabilities
+            and not model_unprobed
+            and not missing_models
+        )
         return AgentAvailability(
             agent_id=agent_id,
             status=release.status,
-            available=(release.status == "enabled" and not missing and not missing_capabilities and not missing_models),
+            available=available,
             missing_tools=missing,
             missing_runtime_capabilities=missing_capabilities,
             missing_model_roles=missing_models,
@@ -246,9 +260,9 @@ def default_agent_releases() -> tuple[AgentRelease, ...]:
             agent_id="vision.pixel_tracker",
             version="1.0.0",
             role="temporal_tracking",
-            status="planned",
-            description="Uses optical flow and pixel-level motion to refine short-term motion between segmentation refreshes.",
-            tool_allowlist=["track.optical_flow", "track.propagate_mask"],
+            status="enabled",
+            description="Uses CPU dense optical flow and forward/backward consistency to propagate masks between segmentation refreshes.",
+            tool_allowlist=["track.optical_flow"],
             required_runtime_capabilities=["vision.optical-flow"],
             uses_gpu=False,
         ),
@@ -256,9 +270,9 @@ def default_agent_releases() -> tuple[AgentRelease, ...]:
             agent_id="vision.geometry",
             version="1.0.0",
             role="geometry",
-            status="planned",
-            description="Converts canonical masks into tight boxes, exact RLE and topology-preserving polygon proposals.",
-            tool_allowlist=["geometry.mask_to_rle", "geometry.mask_to_polygon", "geometry.validate_shape"],
+            status="enabled",
+            description="Validates canonical masks, produces exact Harness RLE, tight boxes and conservative topology-aware polygon proposals.",
+            tool_allowlist=["geometry.prepare_mask"],
             required_runtime_capabilities=["geometry"],
             uses_gpu=False,
         ),
