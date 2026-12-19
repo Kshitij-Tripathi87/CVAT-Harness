@@ -1,5 +1,6 @@
 """Exercise a running developer stack using generated credentials and synthetic inputs."""
 from http.client import HTTPConnection, HTTPException
+import os
 import json
 from pathlib import Path
 import time
@@ -29,8 +30,11 @@ def api(path, expected=200, *, token=None, key=None, body=None):
 
 
 def smoke():
-    token = next(line.split("=", 1)[1] for line in Path(".env").read_text().splitlines()
-                 if line.startswith("HARNESS_TOKEN="))
+    entries = os.getenv("HARNESS_TOKENS", "")
+    if not entries:
+        entries = next(line.split("=", 1)[1] for line in Path(".env").read_text().splitlines()
+                       if line.startswith("HARNESS_TOKENS="))
+    token = entries.split(",")[0].split(":", 1)[1]  # first user's token, loopback smoke only
     deadline = time.monotonic() + 240
     while True:
         try:

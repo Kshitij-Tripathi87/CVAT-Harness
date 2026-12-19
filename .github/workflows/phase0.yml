@@ -1,7 +1,7 @@
 name: Harness verification
 on:
   push:
-    branches: ["main", "phase-*/**"]
+    branches: ["main", "phase-*/**", "feat/sentinel-harness"]
   pull_request:
     branches: [main, "phase-0/foundation", "phase-1/shadow-slice"]
     types: [opened, reopened, ready_for_review, synchronize]
@@ -11,7 +11,23 @@ permissions:
 jobs:
   cpu:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
+    env:
+      CVAT_HARNESS_TEST_POSTGRES_DSN: postgresql://harness_test:harness_test@localhost:5432/harness_test
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: harness_test
+          POSTGRES_PASSWORD: harness_test
+          POSTGRES_DB: harness_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U harness_test -d harness_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v6
         env:
@@ -21,9 +37,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -m pip install --only-binary=":all:" -r deploy/test-requirements.txt -r deploy/model-requirements.txt
+      - run: python -m pip install --only-binary=":all:" -r deploy/test-requirements.txt -r deploy/model-requirements.txt -r sentinel/requirements.txt
       - run: python -m pip check
       - run: ruff check .
+      - run: python -m pytest sentinel/tests tests/test_sam3_backend.py tests/test_sam3_tools.py tests/test_stage_worker.py tests/test_agent_catalog.py tests/test_aws_runtime.py tests/test_postgres_stage_store.py tests/test_geometry_tools.py tests/test_optical_flow.py tests/test_flow_tools.py tests/test_worker_entrypoint.py tests/test_vision_stages.py -q
       - run: python -m unittest discover -v
       - run: python -m eval.baseline tests/synthetic.json
       - run: python -m harness tests/sequence.json
@@ -47,6 +64,9 @@ jobs:
       - run: python -m harness.sample --output runs/full
       - run: python -m spikes.verify_masks runs/full/annotations.xml
       - run: python deploy/bootstrap.py
+      - name: Provision an ephemeral CI-only harness identity
+        run: |
+          printf 'HARNESS_TOKENS=local:%s\n' "$(openssl rand -hex 32)" >> "$GITHUB_ENV"
       - run: docker compose config --quiet
       - run: docker compose up --build --detach
       - run: |

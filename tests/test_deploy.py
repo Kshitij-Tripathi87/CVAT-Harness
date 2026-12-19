@@ -16,7 +16,14 @@ class Deployment(TestCase):
             path = Path(tmp, ".env")
             keys = path.read_bytes()
             self.assertEqual(path.stat().st_mode & 0o777, 0o600)
-            self.assertEqual(len(set(k.split(b"=")[1] for k in keys.splitlines())), 4)
+            entries = [line for line in keys.splitlines() if line and not line.startswith(b"#")]
+            values = [line.split(b"=", 1)[1] for line in entries]
+            self.assertEqual(len(values), 4)
+            self.assertEqual(len(set(values)), 4)
+            token_entry = next(line for line in entries if line.startswith(b"HARNESS_TOKENS="))
+            user, token = token_entry.split(b"=", 1)[1].split(b":", 1)
+            self.assertEqual(user, b"local")
+            self.assertEqual(len(token), 64)
             self.assertNotEqual(subprocess.run(command, cwd=tmp, capture_output=True).returncode, 0)
             self.assertEqual(path.read_bytes(), keys)
 
@@ -50,7 +57,7 @@ class Deployment(TestCase):
         self.assertTrue(harness["read_only"])
         self.assertTrue(all(v.endswith(":ro") for v in harness["volumes"]))
         self.assertFalse(set(harness["networks"]) & set(services["cvat_db"]["networks"]))
-        self.assertEqual(set(harness["environment"]), {"PROFILE_PATH", "PLANNER_PASSWORD", "HARNESS_TOKEN"})
+        self.assertEqual(set(harness["environment"]), {"PROFILE_PATH", "PLANNER_PASSWORD", "HARNESS_TOKENS"})
 
     def test_verification_workflow_parses(self):
         workflow = yaml.safe_load(Path(".github/workflows/phase0.yml").read_text())

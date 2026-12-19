@@ -1,0 +1,47 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: GitHub OIDC deployment identity for a pre-provisioned Mumbai inspection worker
+Parameters:
+  InstanceId:
+    Type: AWS::EC2::Instance::Id
+  DeploymentDocument:
+    Type: String
+    AllowedPattern: '[A-Za-z0-9_.-]{3,128}'
+    Description: Account-owned SSM Command document restricted to approved inspection releases
+  GitHubSubject:
+    Type: String
+    AllowedPattern: 'repo:Kshitij-Tripathi87(@[0-9]+)?/CVAT-Harness(@[0-9]+)?:environment:staging'
+    Description: Exact OIDC subject of this repository's protected staging environment
+Rules:
+  MumbaiOnly:
+    Assertions:
+      - Assert: !Equals [!Ref 'AWS::Region', ap-south-1]
+        AssertDescription: Create this stack in Mumbai
+Resources:
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: CvatHarnessStagingDeploy
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !Sub 'arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+                token.actions.githubusercontent.com:sub: !Ref GitHubSubject
+      Policies:
+        - PolicyName: InvokeApprovedInspectionDeployment
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: ssm:SendCommand
+                Resource:
+                  - !Sub 'arn:aws:ssm:ap-south-1:${AWS::AccountId}:document/${DeploymentDocument}'
+                  - !Sub 'arn:aws:ec2:ap-south-1:${AWS::AccountId}:instance/${InstanceId}'
+Outputs:
+  DeploymentRoleArn:
+    Value: !GetAtt DeployRole.Arn

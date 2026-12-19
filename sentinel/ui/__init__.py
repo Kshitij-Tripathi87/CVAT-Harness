@@ -1,0 +1,1 @@
+"""Desktop shell: triggers, HUD and the click-through overlay."""
