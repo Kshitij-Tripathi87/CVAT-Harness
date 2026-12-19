@@ -95,14 +95,14 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
                 speech = payload["type"] == "speech"
                 kind = payload["type"]
                 received.append((kind, payload.get("run_id")))
-                endpoint = {"submit":"run","speech":"speech","selection":"selection","jobs":"jobs"}.get(kind)
+                endpoint = {"submit":"run","speech":"speech","selection":"selection","jobs":"jobs","command":"command"}.get(kind)
                 if endpoint is None:
                     endpoint="runs/"+payload["run_id"]+("" if kind=="status" else "/"+kind)
                 req = Request(
                     "http://localhost:8913/" + endpoint,
                     method="GET" if kind in ("status","jobs") else "POST",
                     data=(base64.b64decode(payload["wav"]) if speech else
-                          json.dumps(payload["spec"]).encode() if kind in ("submit","selection") else None),
+                          json.dumps(payload["spec"]).encode() if kind in ("submit","selection","command") else None),
                     headers={
                         "Authorization": "Bearer " + payload["token"],
                         "Content-Type": "audio/wav" if speech else "application/json",
@@ -163,6 +163,7 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
             page.locator("#token").fill(token)
             page.locator("#token").press("Tab")
             page.evaluate("""async()=>{let img=new Image();img.src='/frame?number=0';await img.decode();document.querySelector('#cvat_canvas_background').getContext('2d').drawImage(img,0,0)}""")
+            page.locator("#cmd").fill("track the cube")
 
             if args.command_wav:
                 page.locator("#cmd").fill("")
