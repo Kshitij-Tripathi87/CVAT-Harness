@@ -7,8 +7,6 @@ import uuid
 
 import pytest
 
-psycopg = pytest.importorskip("psycopg")
-
 from sentinel.runtime.contracts import IdempotencyConflict, LeaseLost, StageJobRequest
 from sentinel.runtime.aws.postgres_stage_store import PostgresStageStore
 from sentinel.runtime.aws.sqs_outbox import SqsOutboxDispatcher
@@ -16,6 +14,10 @@ from sentinel.runtime.aws.sqs_outbox import SqsOutboxDispatcher
 
 @pytest.fixture()
 def pg_store():
+    try:
+        import psycopg
+    except ImportError:
+        pytest.skip("psycopg is not installed")
     dsn = os.environ.get("CVAT_HARNESS_TEST_POSTGRES_DSN")
     if not dsn:
         pytest.skip("CVAT_HARNESS_TEST_POSTGRES_DSN is not configured")
