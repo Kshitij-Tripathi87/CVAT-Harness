@@ -27,6 +27,8 @@ import uvicorn
 
 from inspection.cube.jobs import InspectionJob, JobRegistry
 from inspection.cube.cube_runs import CubeRuns
+from inspection.cube.agent_planner import (configured_planner, PlannerError, PUBLIC_JOB,
+                                            validate_choice, MESSAGES, HINDI)
 from inspection.cube.voice import SarvamSpeech, SpeechProviderError, validate_audio
 
 ROOT = Path(__file__).resolve().parent
@@ -208,7 +210,7 @@ class Worker:
             raise ValueError("cannot encode source frame")
         return self.step(index, buf.tobytes(), seed, self.job.command)
 
-def app(workers, registry, token, runner, ledger, cloud_speech=None):
+def app(workers, registry, token, runner, ledger, cloud_speech=None, planner=None):
     operators = json.loads(os.environ.get("HARNESS_OPERATOR_TOKENS", "{}"))
     if not isinstance(operators, dict) or any(
         not user or not isinstance(secret, str) or len(secret) < 32 or not secret.isascii()
@@ -287,7 +289,25 @@ def app(workers, registry, token, runner, ledger, cloud_speech=None):
                 raise HTTPException(413)
             raw.extend(chunk)
         try:
-            return command_plan(json.loads(raw), registry)
+            data = json.loads(raw)
+            try:
+                return command_plan(data, registry)
+            except ValueError as exc:
+                if planner is None or str(exc) != "Command is not supported for this job" or data.get("job") != PUBLIC_JOB:
+                    raise
+            # Validate context independent of the model before any cloud call.
+            canonical = command_plan({**data, "command": "track the cube"}, registry)
+            if canonical["action"] != "track_preview":
+                return canonical
+            if (canonical["frame_start"], canonical["frame_end"], canonical["command"]) != (0, 15, "track the cube"):
+                raise ValueError("Cloud planner requires the original public cube fixture")
+            choice = await run_in_threadpool(planner, data["command"])
+            intent = validate_choice(choice)["intent"]
+            if intent != "track_preview":
+                return {"action": "clarify", "message": MESSAGES[intent], "message_hi": HINDI[intent]}
+            return {**canonical, "requires_confirmation": True}
+        except PlannerError as exc:
+            raise HTTPException(503, str(exc)) from None
         except (ValueError, TypeError, KeyError) as exc:
             raise HTTPException(400, str(exc)) from exc
 
@@ -440,6 +460,6 @@ if __name__ == "__main__":
         cloud_speech = SarvamSpeech(os.environ.get("SARVAM_API_KEY", ""),
                                     int(os.environ["HARNESS_SARVAM_CALL_LIMIT"]))
     uvicorn.run(
-        app(workers, registry, token, runner, ledger, cloud_speech), host="127.0.0.1", port=8913
+        app(workers, registry, token, runner, ledger, cloud_speech, configured_planner(args.journal)), host="127.0.0.1", port=8913
     )
 
