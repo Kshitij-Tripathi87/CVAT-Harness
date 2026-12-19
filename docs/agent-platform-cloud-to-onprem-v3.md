@@ -531,3 +531,17 @@ Additional cloud runtime adapters now exist in code:
 - tests/test_aws_runtime.py and tests/test_postgres_stage_store.py: S3/SQS contracts and PostgreSQL lease/outbox integration tests. CI runs these against an ephemeral PostgreSQL 16 service.
 
 **Current qualification boundary:** SQLite WAL and local filesystem are tested development adapters; fake S3/SQS contract tests exist; the PostgreSQL integration suite has exposed a Postgres parameter-inference error in the targeted job filter, now fixed with an explicit text cast and a fresh CI run is in progress. The cloud adapters have not been deployed into an AWS account or exercised with live SQS/S3/KMS/IAM. No AWS GPU infrastructure has been created, no real SAM checkpoint has run in this environment, and no customer CVAT write has been executed by this increment.
+
+
+## 19. Worker process profiles
+
+The portable runtime now has both launch modes:
+
+- `python -m sentinel.runtime.local.worker_entrypoint`: single-host SQLite WAL + scoped filesystem artifacts. Default capabilities are CPU geometry and optical flow; no cloud services are required.
+- `python -m sentinel.runtime.aws.worker_entrypoint`: PostgreSQL authoritative stage ledger + SQS exact-job wake-up consumer + KMS-encrypted, scoped S3 artifacts. AWS credentials are provided by the task role; the database DSN is supplied as a secret.
+
+The runtime registers the same CPU geometry/flow handlers in both environments and registers SAM image or SAM video handlers only when the worker capability profile, CUDA runtime, explicit checkpoint path/hash, source revision and licence receipt are all present. SAM image and video are separate initial GPU process profiles to bound VRAM. The worker stage handlers output mask/RLE artifact references; they never write to CVAT.
+
+The local worker can run fully without a VLM or hosted inference. The local profile does not imply local training/evaluation: it consumes a signed, centrally qualified model/checkpoint bundle and runs the same deterministic integrity, frame/label, geometry, confidence and approval guardrails. On-prem multi-worker deployments can use PostgreSQL with a customer-operated polling service; AWS SQS is not mandatory outside AWS.
+
+Container definitions were added for CPU and GPU workers. Release builds must supply a digest-pinned base image and hash-locked dependency file; GPU release builds additionally supply a hash-verified SAM3 wheel built from an immutable approved source revision. The common requirements file is a resolver input, not a final lockfile. No OCI release has yet been built or pushed.
