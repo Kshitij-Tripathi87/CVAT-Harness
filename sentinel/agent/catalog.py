@@ -12,7 +12,7 @@ from typing import Literal
 from pydantic import Field
 
 from sentinel.agent.tools import Tool, ToolDenied, ToolRegistry
-from sentinel.core.schemas import Contract, Name
+from sentinel.core.schemas import Contract
 
 AgentStatus = Literal["enabled", "planned", "disabled"]
 AgentRole = Literal[
