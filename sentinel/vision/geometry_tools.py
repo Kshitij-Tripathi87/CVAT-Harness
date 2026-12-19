@@ -48,19 +48,12 @@ def encode_mask_rle(mask: np.ndarray) -> dict:
     binary = np.asarray(mask, dtype=bool)
     if binary.ndim != 2 or not binary.any():
         raise ValueError("RLE requires a non-empty 2D binary mask")
-    flat = binary.reshape(-1, order="F")
-    counts: list[int] = []
-    current = False
-    run = 0
-    for value in flat:
-        value = bool(value)
-        if value == current:
-            run += 1
-        else:
-            counts.append(run)
-            current = value
-            run = 1
-    counts.append(run)
+    flat = binary.reshape(-1, order="F").astype(np.uint8, copy=False)
+    changes = np.flatnonzero(np.diff(flat.astype(np.int8))) + 1
+    boundaries = np.concatenate(([0], changes, [flat.size]))
+    counts = np.diff(boundaries).astype(np.int64).tolist()
+    if flat[0]:
+        counts.insert(0, 0)
     return {
         "schema_version": "mask-rle-u8.v1",
         "height": int(binary.shape[0]),
