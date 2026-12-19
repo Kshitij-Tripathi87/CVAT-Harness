@@ -33,7 +33,7 @@
   <canvas width="640" height="480"></canvas>
   <label>Command <input id="cmd" placeholder="speak or type the command"></label>
   <label>Worker token <input type="password" autocomplete="off" id="token"></label>
-  <div class="actions"><button id="mic">Record command</button><button id="run" disabled>Submit</button><button id="stop" disabled>Stop</button></div>
+  <div class="actions"><button id="mic">Record command</button><button id="run" disabled>Run / resume</button><button id="stop" disabled>Stop</button></div>
   <progress max="16" value="0" aria-label="Frames processed"></progress>
   <label id="review" hidden>Review frame <input id="slide" type="range" min="0" max="0" value="0"><output></output></label>
   <p role="status" aria-live="polite"></p></section>`;
@@ -41,7 +41,7 @@
   const el=s=>root.querySelector(s), canvas=el("canvas"), ctx=canvas.getContext("2d");
   const path=location.pathname, controller=new AbortController();
   const say=s=>el("[role=status]").textContent=s;
-  let job, seed, start, busy=false, first, stopping=false, runId, poll, reviewed=[], scores, permitted=[];
+  let job, seed, start, busy=false, first, firstBlob, stopping=false, runId, poll, reviewed=[], scores, permitted=[];
 
   async function call(msg){
     const out=await chrome.runtime.sendMessage(msg);
@@ -120,7 +120,7 @@
       return;
     }
     try{
-      const out=await call({type:"request",token:el("#token").value,path:"/jobs"});
+      const out=await call({type:"jobs",token:el("#token").value});
       permitted=out.jobs||[];
     }catch{
       // Older workers have no /jobs; fall back to the single configured job.
@@ -140,6 +140,7 @@
     el("#cmd").placeholder=job.command;
     const key="harness.selection.v2."+jobKey;
     seed=JSON.parse(sessionStorage.getItem(key)||"null");
+    runId=sessionStorage.getItem("harness.run."+jobKey);
     await loadFrame(job.frame_start);
     el("#run").disabled=!seed;
   }
@@ -147,7 +148,7 @@
     const r=await fetch(`/api/tasks/${taskId}/data?type=frame&quality=original&number=${i}`,
       {credentials:"same-origin",redirect:"error",signal:controller.signal});
     if(!r.ok)throw Error("CVAT frame HTTP "+r.status);
-    first=await createImageBitmap(await r.blob());
+    firstBlob=await r.blob(); first=await createImageBitmap(firstBlob);
     draw(first,seed);
   }
   function draw(pic,box){
@@ -167,7 +168,7 @@
   canvas.onpointercancel=()=>{start=null;if(first)draw(first,seed)};
   canvas.onpointerup=e=>{
     if(!start)return;
-    reviewed=[];scores=null;runId=null;el("progress").value=0;el("#review").hidden=true;
+    reviewed=[];scores=null;runId=null;sessionStorage.removeItem("harness.run."+jobKey);el("progress").value=0;el("#review").hidden=true;
     seed=rect(point(e));start=null;draw(first,seed);
     sessionStorage.setItem("harness.selection.v2."+jobKey,JSON.stringify(seed));
     el("#run").disabled=false;
@@ -234,44 +235,43 @@
       if(!token)throw Error("Enter the worker token first");
       if(command.trim().toLowerCase().replace(/\.$/,"")!==job.command)
         throw Error("Supported command: "+job.command);
-      const sel=await call({type:"selection",token,body:{user:"annotator",job:jobKey,seed,frame:job.frame_start}});
-      if(!sel.ok)throw Error("Selection rejected");
-      const submitted=await call({type:"request",token,body:{user:"annotator",job:jobKey,seed,command}});
-      runId=submitted.run_id;
-      say(`Run ${runId.slice(0,8)} submitted · the server keeps working if you close this tab.`);
+      if(runId){
+        const prior=await call({type:"status",token,run_id:runId});
+        if(prior.status==="paused")await call({type:"resume",token,run_id:runId});
+      }else{
+        const selection={job:jobKey,seed,frame:job.frame_start};
+        await call({type:"selection",token,spec:selection});
+        const url=await new Promise((resolve,reject)=>{
+          const reader=new FileReader();
+          reader.onload=()=>resolve(reader.result);reader.onerror=reject;
+          reader.readAsDataURL(firstBlob);
+        });
+        if(controller.signal.aborted||location.pathname!==path)return;
+        const result=await call({type:"submit",token,spec:{...selection,command,image:url.split(",")[1]}});
+        runId=result.run_id;
+        sessionStorage.setItem("harness.run."+jobKey,runId);
+      }
       await trackRun();
     }catch(e){say(e.message)}finally{
       busy=false;mic.disabled=false;el("#stop").disabled=true;
-      if(!runId)el("#run").disabled=false;
+      el("#run").disabled=!seed;
     }
   };
   async function trackRun(){
-    clearInterval(poll);
-    await new Promise(resolve=>{
-      poll=setInterval(async()=>{
-        if(stopping&&!el("#stop").disabled)return;
-        let s;
-        try{s=await call({type:"request",token:el("#token").value,path:runId});}
-        catch(e){clearInterval(poll);say(e.message);resolve();return}
-        el("progress").value=s.processed;
-        say(`${s.processed}/${s.total} frames · ${s.review} need review`+
-            (s.unresolved.length?` · unresolved ${s.unresolved.slice(0,10).join(",")}`:"")+
-            ` · ${s.status}`);
-        if(["prepared","failed","cancelled"].includes(s.status)){
-          clearInterval(poll);
-          if(s.status==="prepared"){
-            await loadRunFrames(s);
-            el("#run").disabled=false;
-          }
-          resolve();
-        }
-      },1000);
-    });
+    while(!controller.signal.aborted && location.pathname===path){
+      const s=await call({type:"status",token:el("#token").value,run_id:runId});
+      el("progress").value=s.processed;
+      say(s.processed+"/"+s.total+" journaled · "+s.status);
+      if(s.status==="prepared"){await loadRunFrames(s);return}
+      if(s.status==="paused"){say("Stopped after "+s.processed+"/"+s.total+" frames.");return}
+      if(["cancelled","failed"].includes(s.status))return;
+      await new Promise(resolve=>setTimeout(resolve,100));
+    }
   }
   async function loadRunFrames(s){
     // Boxes come from the durable status; frames are fetched exactly once.
     reviewed=[];
-    const boxes=s.boxes||[];
+    const boxes=s.results;
     for(let i=0;i<Math.min(boxes.length,16);i++){
       const r=await fetch(`/api/tasks/${taskId}/data?type=frame&quality=original&number=${i}`,
         {credentials:"same-origin",redirect:"error",signal:controller.signal});
@@ -284,7 +284,8 @@
     }
     el("progress").value=reviewed.length;
     const visible=reviewed.filter(item=>item.box).length;
-    say(`${visible}/${reviewed.length} suggestions · ${s.status} · no annotations saved.`);
+    const score=boxes.at(-1)?.scores;
+    say(`${visible}/${reviewed.length} suggestions · Mean box IoU ${score.mean_box_iou.toFixed(3)} on ${score.scored_frames} reference frames · ${score.at_50} at IoU ≥ 0.5. No annotations saved.`);
     el("#review").hidden=reviewed.length===0;
     const slide=el("#slide");slide.max=Math.max(0,reviewed.length-1);slide.value=slide.max;el("output").value=slide.value;
     slide.oninput=async()=>{
@@ -298,16 +299,10 @@
   el("#stop").onclick=async()=>{
     if(!runId)return;
     stopping=true;el("#stop").disabled=true;say("Stopping at frame boundary…");
-    try{await call({type:"request",token:el("#token").value,path:runId,action:"cancel"});}
+    try{await call({type:"pause",token:el("#token").value,run_id:runId});}
     catch(e){say(e.message)}
   };
 
   initJob().catch(e=>say(e.message));
-  // Re-run discovery once a token is entered (the field has no change event on paste).
-  setInterval(()=>{
-    if(!job&&!busy&&el("#token").value&&!initJob.running){
-      initJob.running=true;
-      initJob().finally(()=>{initJob.running=false});
-    }
-  },2000);
+  el("#token").onchange=()=>initJob().catch(e=>say(e.message));
 })();
