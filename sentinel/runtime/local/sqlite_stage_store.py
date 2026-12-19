@@ -207,6 +207,7 @@ class SQLiteStageStore:
         capabilities: frozenset[str],
         *,
         lease_seconds: float,
+        job_id: str | None = None,
         now: float | None = None,
     ) -> StageLease | None:
         if not worker_id or len(worker_id) > 128:
@@ -248,10 +249,11 @@ class SQLiteStageStore:
                     OR (state='running' AND lease_expires_at<=?)
                 )
                 AND attempts < max_attempts
+                AND (? IS NULL OR job_id=?)
                 ORDER BY priority DESC, created_at ASC
                 LIMIT 128
                 """,
-                (current, current),
+                (current, current, job_id, job_id),
             ).fetchall()
             selected = None
             required = None
