@@ -32,7 +32,15 @@ with tempfile.TemporaryDirectory() as tmp:
     # The HTTP control path and on-disk transactions remain the production implementations.
     gate = Path(tmp) / "continue"
     wrapper = """import os, runpy, time
-from inspection.cube import cube_runs
+from inspection.cube import cube_runs, agent_planner, voice
+class FixtureSpeech:
+    def __init__(self,*args): pass
+    def transcribe(self,audio,language): return {"transcript":"cube ko end tak follow karo","translated_to_english":False}
+voice.SarvamSpeech=FixtureSpeech
+# Explicit fixture: no AWS call. Exercise the same validation/confirmation handlers.
+agent_planner.configured_planner=lambda db: lambda text: {
+    "intent": "clarify_object" if text=="track it" else "track_preview"
+}
 original=cube_runs.CubeRuns.advance
 def advance(self,row):
     if len(__import__("json").loads(row["results"])) == 7:
@@ -45,7 +53,7 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
 """
     def start_worker():
         proc = subprocess.Popen([sys.executable, "-c", wrapper, tmp + "/w.db", "--jobs", str(config)],
-            env={**os.environ, "HARNESS_CUBE_TOKEN": token, "TEST_GATE": str(gate)},
+            env={**os.environ, "HARNESS_CUBE_TOKEN": token, "TEST_GATE": str(gate), "HARNESS_SARVAM_CALL_LIMIT": "1"},
             stdout=subprocess.DEVNULL)
         probe = Request("http://127.0.0.1:8913/jobs",
                         headers={"Authorization": "Bearer " + token})
@@ -106,6 +114,7 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
                     headers={
                         "Authorization": "Bearer " + payload["token"],
                         "Content-Type": "audio/wav" if speech else "application/json",
+                        **({"X-Speech-Provider": payload["provider"], "X-Speech-Language": payload["language"]} if speech else {}),
                     },
                 )
                 with urlopen(req) as r:
@@ -135,7 +144,7 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
             move(410, 259)
             page.mouse.up()
             page.locator("#token").fill(token)
-            page.locator("#cmd").fill("track the cube")
+            page.locator("#cmd").fill("track it")
             page.keyboard.press("Control+Alt+j")
             assert not page.locator("aside").is_visible()
             page.keyboard.press("Control+Alt+j")
@@ -149,6 +158,15 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
                 });
                 observer.observe(progress,{attributes:true});
             }""")
+            page.locator("#run").click()
+            page.get_by_text("Do you mean the selected printed cube?", exact=False).wait_for()
+            assert received.count(("submit", None)) == 0
+            page.locator("#cmd").fill("cube ko end tak follow karo")
+            t0=time.monotonic()
+            page.locator("#run").click()
+            page.get_by_role("button",name="Confirm preview").wait_for()
+            print(f"Fixture planner + HUD confirmation: {(time.monotonic()-t0)*1000:.0f} ms")
+            assert received.count(("submit", None)) == 0
             page.locator("#run").click()
             page.get_by_text("Stopped after 7/16", exact=False).wait_for()
             assert received.count(("submit", None)) == 1
@@ -167,6 +185,7 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
 
             if args.command_wav:
                 page.locator("#cmd").fill("")
+                page.locator("#speech-provider").select_option("sarvam")
                 page.keyboard.down("Control")
                 page.keyboard.down("Alt")
                 page.keyboard.down("k")
@@ -176,7 +195,9 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
                 page.keyboard.up("Alt")
                 page.keyboard.up("Control")
                 page.get_by_text("Review the transcript",exact=False).wait_for(timeout=15000)
-                assert page.locator("#cmd").input_value()=="track the cube"
+                assert page.locator("#cmd").input_value()=="cube ko end tak follow karo"
+                page.locator("#run").click()
+                page.get_by_role("button",name="Confirm preview").wait_for()
             page.locator("#run").click()
             page.get_by_text("16/16 suggestions", exact=False).wait_for(timeout=20000)
             print(page.locator("[role=status]").inner_text(), set(methods))
@@ -211,6 +232,7 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
             page.mouse.down()
             move(407,257)
             page.mouse.up()
+            page.locator("#cmd").fill("track the cube")
             page.locator("#run").click()
             page.get_by_text("7/16 journaled",exact=False).wait_for()
             second_id = next(value for kind,value in reversed(received) if kind=="status")
