@@ -120,7 +120,8 @@ def test_worker_runs_handler_writes_canonical_output_and_records_event(tmp_path)
 
 def test_worker_retries_only_explicit_retryable_errors(tmp_path):
     store = SQLiteStageStore(tmp_path / "stages.db")
-    job_id = store.enqueue(request(key="worker-retry-001", attempts=2))
+    clock = {"now": 100.0}
+    job_id = store.enqueue(request(key="worker-retry-001", attempts=2), now=clock["now"])
     calls = {"count": 0}
 
     def handler(_ctx):
@@ -132,12 +133,15 @@ def test_worker_retries_only_explicit_retryable_errors(tmp_path):
     worker = StageWorker(
         store,
         WorkerProfile(worker_id="gpu-worker", capabilities=frozenset({"cpu", "gpu"})),
-        retry_delay_seconds=0,
+        retry_delay_seconds=2,
+        clock=lambda: clock["now"],
     )
     worker.register("decode", handler)
     assert worker.run_once()
     assert store.get(job_id).state == "retry_wait"
+    clock["now"] = 101.0
     assert not worker.run_once()
+    clock["now"] = 102.0
     assert worker.run_once()
     assert store.get(job_id).state == "succeeded"
     assert calls["count"] == 2
