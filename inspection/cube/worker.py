@@ -40,6 +40,36 @@ def iou(a, b):
     return intersection / (area(a) + area(b) - intersection)
 
 
+def command_plan(data, registry):
+    """Resolve a finalized command against a permitted job without starting work."""
+    if not isinstance(data, dict) or not isinstance(data.get("job"), str):
+        raise ValueError("Invalid job")
+    parts = data["job"].split("/")
+    if len(parts) != 2 or any(not part.isascii() or not part.isdigit() for part in parts):
+        raise ValueError("Invalid job")
+    job = registry.get(int(parts[0]), int(parts[1]))
+    if job is None or job.key != data["job"]:
+        raise ValueError("Job is not permitted")
+    command = data.get("command")
+    if not isinstance(command, str) or not command.strip() or len(command) > 512:
+        raise ValueError("Enter a command")
+    if command.strip().lower().rstrip(".") != job.command:
+        raise ValueError("Command is not supported for this job")
+    seed = data.get("seed")
+    if seed is None:
+        return {"action": "ask_for_box", "message": "Draw a box around the cube."}
+    if (not isinstance(seed, list) or len(seed) != 4 or
+            any(type(value) is not int for value in seed)):
+        raise ValueError("Invalid selection")
+    x, y, right, bottom = seed
+    if not (0 <= x < right <= 640 and 0 <= y < bottom <= 480):
+        raise ValueError("Invalid selection")
+    if type(data.get("frame")) is not int or data["frame"] != job.frame_start:
+        raise ValueError("Select the object on the first frame")
+    return {"action": "track_preview", "job": job.key, "seed": seed,
+            "frame_start": job.frame_start, "frame_end": job.frame_end - 1}
+
+
 class Worker:
     def __init__(self, directory, database, job: InspectionJob):
         self.database = database
@@ -243,6 +273,18 @@ def app(workers, registry, token, runner, ledger):
         except (KeyError, TypeError, ValueError) as exc:
             raise HTTPException(400, "Invalid selection or job") from exc
 
+    @api.post("/command")
+    async def command(request: Request):
+        raw = bytearray()
+        async for chunk in request.stream():
+            if len(raw) + len(chunk) > 4096:
+                raise HTTPException(413)
+            raw.extend(chunk)
+        try:
+            return command_plan(json.loads(raw), registry)
+        except (ValueError, TypeError, KeyError) as exc:
+            raise HTTPException(400, str(exc)) from exc
+
     @api.post("/run")
     async def run(request: Request, user=Depends(auth)):
         raw = bytearray()
@@ -254,6 +296,10 @@ def app(workers, registry, token, runner, ledger):
             data = json.loads(raw)
             if data.get("user", user) != user:
                 raise HTTPException(403)
+            plan_input = dict(data)
+            plan_input.setdefault("frame", 0)
+            if command_plan(plan_input, registry)["action"] != "track_preview":
+                raise ValueError("Selection required")
             worker = workers[data["job"]]
             # Validate the selected Cloud frame, box and command before queuing.
             # The worker enforces its own permitted command and half-open frame range.
@@ -376,3 +422,4 @@ if __name__ == "__main__":
     uvicorn.run(
         app(workers, registry, token, runner, ledger), host="127.0.0.1", port=8913
     )
+
