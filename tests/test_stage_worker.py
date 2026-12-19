@@ -49,7 +49,7 @@ def test_enqueue_is_idempotent_but_rejects_changed_stage_input(tmp_path):
 
 def test_expired_lease_is_taken_over_and_old_fencing_token_cannot_publish(tmp_path):
     store = SQLiteStageStore(tmp_path / "stages.db")
-    job_id = store.enqueue(request())
+    job_id = store.enqueue(request(), now=100)
 
     first = store.claim("worker-a", frozenset({"cpu"}), lease_seconds=5, now=100)
     assert first is not None
@@ -73,8 +73,8 @@ def test_expired_lease_is_taken_over_and_old_fencing_token_cannot_publish(tmp_pa
 
 def test_worker_capability_admission_and_retry_schedule(tmp_path):
     store = SQLiteStageStore(tmp_path / "stages.db")
-    gpu_job = store.enqueue(request(key="gpu-stage-001", stage="sam.segment", capabilities=frozenset({"gpu", "sam3"})))
-    cpu_job = store.enqueue(request(key="cpu-stage-001", stage="geometry.convert"))
+    gpu_job = store.enqueue(request(key="gpu-stage-001", stage="sam.segment", capabilities=frozenset({"gpu", "sam3"})), now=10)
+    cpu_job = store.enqueue(request(key="cpu-stage-001", stage="geometry.convert"), now=10)
 
     assert store.claim("cpu-1", frozenset({"cpu"}), lease_seconds=10, now=10).job_id == cpu_job
     assert store.claim("cpu-2", frozenset({"cpu"}), lease_seconds=10, now=10) is None
@@ -84,7 +84,7 @@ def test_worker_capability_admission_and_retry_schedule(tmp_path):
 
 def test_retry_is_delayed_and_exhaustion_becomes_terminal(tmp_path):
     store = SQLiteStageStore(tmp_path / "stages.db")
-    job_id = store.enqueue(request(key="retry-job-0001", attempts=2))
+    job_id = store.enqueue(request(key="retry-job-0001", attempts=2), now=100)
     first = store.claim("worker", frozenset({"cpu"}), lease_seconds=10, now=100)
     assert first is not None
     store.retry(first, "TRANSIENT", "temporary provider unavailable", available_at=110, now=101)
@@ -107,8 +107,8 @@ def test_worker_runs_handler_writes_canonical_output_and_records_event(tmp_path)
     )
     worker.register("decode", lambda ctx: {"decoded_frames": 32, "run_id": ctx.lease.run_id})
 
-    assert worker.run_once(now=100) is True
-    assert worker.run_once(now=101) is False
+    assert worker.run_once() is True
+    assert worker.run_once() is False
     snapshot = store.get(job_id)
     assert snapshot.state == "succeeded"
     assert snapshot.output == {"decoded_frames": 32, "run_id": "run-1"}
@@ -132,13 +132,13 @@ def test_worker_retries_only_explicit_retryable_errors(tmp_path):
     worker = StageWorker(
         store,
         WorkerProfile(worker_id="gpu-worker", capabilities=frozenset({"cpu", "gpu"})),
-        retry_delay_seconds=2,
+        retry_delay_seconds=0,
     )
     worker.register("decode", handler)
-    assert worker.run_once(now=100)
+    assert worker.run_once()
     assert store.get(job_id).state == "retry_wait"
-    assert not worker.run_once(now=101)
-    assert worker.run_once(now=102)
+    assert not worker.run_once()
+    assert worker.run_once()
     assert store.get(job_id).state == "succeeded"
     assert calls["count"] == 2
 
