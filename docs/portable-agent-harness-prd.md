@@ -14,8 +14,8 @@ and release acceptance are never optional; local model training is optional.
 The Sentinel branch has typed commands, geometry, tracker and safety ledger,
 factory qualification, voice controller and a read-only cube experiment.
 The 43 inspection tests and 0.960 box IoU on five cube reference frames do not
-qualify real SAM3, general vision, speech, or enterprise throughput. A prior
-SAM3 image evaluation spike exists in a separate checkout, not a deployed service.
+qualify real SAM3, general vision, speech, or enterprise throughput. The branch also contains a pinned SAM3 image/SAM3.1 video adapter; reuse it. A
+prior offline image evaluation spike exists in a separate checkout, not a deployed service.
 Keep the cube job as a regression, not as the general worker. Use the existing
 workflow and factory rather than replacing their approval or identity rules.
 
@@ -161,9 +161,11 @@ model qualification are separate gates. Test doubles only prove contracts.
 `sentinel/agent/portable_worker.py` accepts a local administrator-prepared
 manifest and a direct tool request containing only a registered tool name and
 the approved concept. No HTTP listener or CVAT mutation capability is added
-in P1. `sentinel/vision/sam3_backend.py` is the actual upstream video predictor
-adapter, not a replacement deterministic detector. It loads only the path
-and hash supplied by the administrator and requires exactly one exposed CUDA GPU.
+in P1. `sentinel/vision/portable_sam3.py` reuses the existing branch
+`Sam3Backend` (SAM3 image / SAM3.1 video), rather than overwriting it. It loads
+only an authorized local video checkpoint and requires exactly one exposed CUDA GPU.
+Pin verifies SHA, source revision and licence receipt; these assertions must be
+checked against the release manifest and approved upstream source before loading.
 
 Manifest v1 (example; replace the SHA with the actual digest):
 ```json
@@ -190,7 +192,8 @@ CUDA_VISIBLE_DEVICES=0 python -m sentinel.agent.portable_worker \
   --manifest /approved/cube/manifest.json \
   --journal /runs/cube.sqlite3 \
   --checkpoint /models/sam3.pt --sha256 ACTUAL_APPROVED_DIGEST \
-  --label 'printed cube'
+  --source-revision ACTUAL_UPSTREAM_COMMIT --licence-receipt APPROVED_RECEIPT \
+  --authorized --label 'printed cube'
 ```
 Send SIGINT/SIGTERM to request stop at a frame boundary; rerun same command
 to replay the prefix. A local file lock excludes concurrent writers on one
@@ -202,7 +205,7 @@ that coverage or identity accuracy is verified. A model with divergent replay
 is held for reconciliation. Long CUDA calls require an external watchdog.
 
 Local test run: 55 passed (43 previous cube tests + 12 portable worker tests).
-Fixture tests cover SDK request/response and close, source digest, invalid
+Fixture tests cover existing backend adapter request/response and close, source digest, invalid
 tools and labels, exact RLE, polygon holes, empty output, frame ordering,
 exclusive lock, pause/replay, divergent replay and checkpoint digest.
 Actual public cube source preflight: all 16 JPEG derivatives verified, 640x480.
