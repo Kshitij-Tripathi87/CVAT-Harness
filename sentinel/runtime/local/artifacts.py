@@ -5,6 +5,7 @@ from hashlib import sha256
 import os
 from pathlib import Path
 import re
+from collections.abc import Mapping
 import uuid
 
 from sentinel.runtime.contracts import ArtifactRef
@@ -24,7 +25,7 @@ class LocalArtifactStore:
             raise ValueError("artifact namespace escapes the configured root")
 
     @staticmethod
-    def _scope_prefix(scope: dict[str, str] | None) -> tuple[str, ...]:
+    def _scope_prefix(scope: Mapping[str, str] | None) -> tuple[str, ...]:
         if scope is None:
             return ()
         required = ("organization_id", "project_id", "run_id")
@@ -35,7 +36,7 @@ class LocalArtifactStore:
             raise ValueError("artifact scope contains an invalid identifier")
         return values
 
-    def put(self, payload: bytes, *, media_type: str, scope: dict[str, str] | None = None) -> ArtifactRef:
+    def put(self, payload: bytes, *, media_type: str, scope: Mapping[str, str] | None = None) -> ArtifactRef:
         if not isinstance(payload, bytes):
             raise TypeError("artifact payload must be bytes")
         if not media_type or len(media_type) > 128:
@@ -77,7 +78,7 @@ class LocalArtifactStore:
             media_type=media_type,
         )
 
-    def get(self, ref: ArtifactRef) -> bytes:
+    def get(self, ref: ArtifactRef, *, scope: Mapping[str, str] | None = None) -> bytes:
         prefix = f"local-artifact://{self.namespace}/"
         if not ref.uri.startswith(prefix):
             raise PermissionError("artifact reference belongs to a different local namespace")
@@ -89,6 +90,11 @@ class LocalArtifactStore:
             raise ValueError("artifact reference contains an invalid scope path")
         if any(not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", item) for item in components[:-1]):
             raise ValueError("artifact reference contains an invalid tenant scope")
+        requested_scope = self._scope_prefix(scope)
+        if len(components) == 4 and requested_scope != tuple(components[:-1]):
+            raise PermissionError("artifact reference is outside the requested tenant/project/run scope")
+        if len(components) == 1 and requested_scope:
+            raise PermissionError("unscoped artifacts cannot satisfy a scoped artifact read")
         scoped_root = self.namespace_root.joinpath(*components[:-1]) if len(components) == 4 else self.namespace_root
         path = scoped_root / digest[:2] / digest
         if (
