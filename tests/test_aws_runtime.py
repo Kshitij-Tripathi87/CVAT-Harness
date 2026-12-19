@@ -145,3 +145,119 @@ def test_sqs_outbox_defers_provider_error_with_backoff():
     assert "available_at=%s" in sql
     assert params[0] == 210
     assert params[1] == "TimeoutError"
+
+
+def test_sqs_worker_dispatches_the_exact_job_and_checks_authoritative_identity(tmp_path):
+    from sentinel.runtime.aws.sqs_worker import SqsStageConsumer
+    from sentinel.runtime.contracts import StageJobRequest, WorkerProfile
+    from sentinel.runtime.local.sqlite_stage_store import SQLiteStageStore
+    from sentinel.runtime.worker import StageWorker
+
+    class Queue:
+        def __init__(self):
+            self.deleted = []
+            self.visibility = []
+        def delete_message(self, **kwargs):
+            self.deleted.append(kwargs)
+        def change_message_visibility(self, **kwargs):
+            self.visibility.append(kwargs)
+
+    store = SQLiteStageStore(tmp_path / "sqs-consumer.db")
+    first_id = store.enqueue(StageJobRequest(
+        idempotency_key="sqs-first-job-0001",
+        organization_id="org-a",
+        project_id="project-a",
+        run_id="run-a",
+        stage="decode",
+        payload={"target": "first"},
+    ))
+    second_id = store.enqueue(StageJobRequest(
+        idempotency_key="sqs-second-job-0002",
+        organization_id="org-a",
+        project_id="project-a",
+        run_id="run-b",
+        stage="decode",
+        payload={"target": "second"},
+    ))
+    seen = []
+    worker = StageWorker(
+        store,
+        WorkerProfile(worker_id="cpu-worker", capabilities=frozenset({"cpu"}),
+                      lease_seconds=10),
+    )
+    worker.register("decode", lambda ctx: (seen.append(ctx.lease.payload["target"]) or {"ok": True}))
+    sqs = Queue()
+    consumer = SqsStageConsumer(
+        worker,
+        sqs,
+        "https://sqs.local/cpu",
+        visibility_timeout=30,
+        wait_time_seconds=0,
+    )
+
+    body = {
+        "job_id": second_id,
+        "organization_id": "org-a",
+        "project_id": "project-a",
+        "run_id": "run-b",
+        "stage": "decode",
+        "queue_name": "cpu",
+    }
+    result = consumer.handle_message({
+        "ReceiptHandle": "receipt-1",
+        "Body": __import__("json").dumps(body),
+    })
+    assert result == "completed_or_failed"
+    assert seen == ["second"]
+    assert store.get(second_id).state == "succeeded"
+    assert store.get(first_id).state == "queued"
+    assert len(sqs.deleted) == 1
+
+
+def test_sqs_worker_discards_identity_mismatch_without_running_job(tmp_path):
+    import json
+    from sentinel.runtime.aws.sqs_worker import SqsStageConsumer
+    from sentinel.runtime.contracts import StageJobRequest, WorkerProfile
+    from sentinel.runtime.local.sqlite_stage_store import SQLiteStageStore
+    from sentinel.runtime.worker import StageWorker
+
+    class Queue:
+        def __init__(self):
+            self.deleted = []
+        def delete_message(self, **kwargs):
+            self.deleted.append(kwargs)
+        def change_message_visibility(self, **kwargs):
+            raise AssertionError("mismatched message should not be deferred")
+
+    store = SQLiteStageStore(tmp_path / "sqs-mismatch.db")
+    job_id = store.enqueue(StageJobRequest(
+        idempotency_key="sqs-mismatch-job-0001",
+        organization_id="org-a",
+        project_id="project-a",
+        run_id="run-a",
+        stage="decode",
+        payload={},
+    ))
+    worker = StageWorker(
+        store,
+        WorkerProfile(worker_id="cpu-worker", capabilities=frozenset({"cpu"}),
+                      lease_seconds=10),
+    )
+    called = []
+    worker.register("decode", lambda _ctx: (called.append(True) or {"ok": True}))
+    sqs = Queue()
+    consumer = SqsStageConsumer(worker, sqs, "https://sqs.local/cpu", visibility_timeout=30)
+
+    body = {
+        "job_id": job_id,
+        "organization_id": "org-b",
+        "project_id": "project-a",
+        "run_id": "run-a",
+        "stage": "decode",
+        "queue_name": "cpu",
+    }
+    result = consumer.handle_message({"ReceiptHandle": "receipt-2", "Body": json.dumps(body)})
+    assert result == "discarded_identity_mismatch"
+    assert called == []
+    assert store.get(job_id).state == "queued"
+    assert len(sqs.deleted) == 1
