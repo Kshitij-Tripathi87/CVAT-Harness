@@ -50,6 +50,10 @@ class FakeImageProcessor:
     def add_geometric_prompt(self, *, box, label, state):
         state["box_prompt"] = box
         state["box_label"] = label
+        height, width = state["height"], state["width"]
+        state["masks"] = np.zeros((1, 1, height, width), dtype=bool)
+        state["masks"][0, 0, 2:6, 3:8] = True
+        state["scores"] = np.asarray([0.94], dtype=np.float32)
         return state
 
 
