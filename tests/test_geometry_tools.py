@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import json
 
-import cv2
 import numpy as np
 import pytest
 
-from sentinel.agent.tools import ToolRegistry
+from sentinel.agent.tools import ToolError, ToolRegistry
 from sentinel.core.schemas import ContextSnapshot
 from sentinel.vision.geometry_tools import (
     convert_mask,
@@ -114,7 +113,7 @@ def test_geometry_tool_rejects_frame_size_mismatch():
         mask_loader=lambda *_: np.ones((8, 8), dtype=bool),
         artifact_writer=lambda *_: "artifact://rle/1",
     )
-    with pytest.raises(Exception, match="mask geometry preparation failed"):
+    with pytest.raises(ToolError, match="mask geometry preparation failed"):
         registry.dispatch(
             "geometry.prepare_mask",
             {"mask_artifact_ref": "artifact://mask/1", "width": 16, "height": 16},
