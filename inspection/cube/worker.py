@@ -59,6 +59,15 @@ class Worker:
             db.executescript("""CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,scope TEXT,seed TEXT);
             CREATE TABLE IF NOT EXISTS frames(run TEXT,idx INTEGER,box TEXT,PRIMARY KEY(run,idx));""")
 
+    def run_key(self, seed):
+        return hashlib.sha256(json.dumps([self.scope, seed]).encode()).hexdigest()
+
+    def checkpoint(self, seed):
+        key = self.run_key(seed)
+        with closing(sqlite3.connect(self.database)) as db:
+            saved = db.execute("SELECT COUNT(*) FROM frames WHERE run=?", (key,)).fetchone()[0]
+        return {"run_id": key, "saved": saved}
+
     def step(self, index, raw, seed, command):
         if (
             not isinstance(command, str)
@@ -90,7 +99,7 @@ class Worker:
         diff = cv2.absdiff(frame, self.images[index])
         if diff.mean() > 4 or diff[105:280, 265:430].mean() > 6:
             raise ValueError("Pixels differ from the approved video frame")
-        key = hashlib.sha256(json.dumps([self.scope, seed]).encode()).hexdigest()
+        key = self.run_key(seed)
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             db.execute(
@@ -319,12 +328,16 @@ def app(workers: dict[str, Worker], registry: JobRegistry, token, runner: Inspec
             job_key = str(data["job"])
             if job_key not in workers:
                 raise ValueError("Wrong job")
-            return workers[job_key].step(
+            worker = workers[job_key]
+            result = worker.step(
                 data["index"],
                 base64.b64decode(data["image"], validate=True),
                 data["seed"],
                 data["command"],
             )
+            if data.get("receipt") is True:
+                result["checkpoint"] = worker.checkpoint(data["seed"])
+            return result
         except (KeyError, TypeError, ValueError, OSError) as exc:
             raise HTTPException(
                 400, "Invalid frame, selection, command, job or order"

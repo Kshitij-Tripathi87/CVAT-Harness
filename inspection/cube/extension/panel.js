@@ -7,17 +7,23 @@
   document.body.append(host);
   const root=host.attachShadow({mode:"closed"});
   root.innerHTML=`<style>
-    :host{color-scheme:dark}section{background:#17212a;color:#eff3f5;padding:12px;border:1px solid #506371;border-radius:9px;font:13px system-ui;max-height:80vh;overflow:auto}
-    header,.actions{display:flex;align-items:center;justify-content:space-between;gap:6px}
-    canvas{width:100%;display:block;touch-action:none;cursor:crosshair}input,button{font:inherit}
-    button,input{border:1px solid #5b6f7b;border-radius:4px;background:#24323e;color:inherit;padding:5px}
-    button:disabled{opacity:.55}label{display:block;margin:6px 0}#cmd{width:62%}progress{width:100%;accent-color:#67ceaa}
-    [role=status]{min-height:1.3em;margin:6px 0 0}
-  </style><section><header><b>Cube inspection</b><button id="close" title="Hide (Ctrl+Alt+J)">Hide</button></header>
-  <p>Frame 0 · Draw a box around the printed cube.</p><canvas width="640" height="480"></canvas>
-  <label>Command <input id="cmd" placeholder="Track the cube"></label><label>Worker token <input type="password" autocomplete="off" id="token"></label>
-  <div class="actions"><button id="mic">Record command</button><button id="run" disabled>Run / resume</button><button id="stop" disabled>Stop</button></div>
-  <progress max="16" value="0" aria-label="Frames inspected"></progress><label id="review" hidden>Review frame <input id="slide" type="range" min="0" max="15" value="0"><output></output></label><p role="status" aria-live="polite"></p></section>`;
+    :host{color-scheme:dark}section{box-sizing:border-box;background:#151b21;color:#eef2f6;padding:12px;border:1px solid #475966;border-radius:10px;font:13px/1.4 system-ui;max-height:82vh;overflow:auto;box-shadow:0 3px 14px #0004}
+    header,.line,.actions{display:flex;align-items:center;gap:8px}header{justify-content:space-between}
+    b{font-size:14px}#context{color:#adbcc7;margin:6px 0}button,input{font:inherit;border-radius:5px;color:inherit}
+    input{min-width:0;background:#101519;border:1px solid #45525c;padding:6px}#cmd{flex:1}
+    button{background:#28343d;border:1px solid #45525c;padding:4px 8px;cursor:pointer}button:disabled{opacity:.5}
+    canvas{width:100%;display:block;touch-action:none;cursor:crosshair}
+    details{margin:6px 0}summary{cursor:pointer;color:#bfccd4}#token{width:90%}
+    progress{width:100%;height:5px;accent-color:#64d6a7}.actions{margin-top:8px}
+    [role=status]{min-height:1.4em;margin:6px 0}#saved{color:#a9dbc7}
+  </style><section aria-label="Annotation agent"><header><b>Annotation agent</b><button id="close" aria-label="Hide panel">×</button></header>
+  <p id="context">Task 2845121 · Job 4840523</p>
+  <div class="line"><input id="cmd" aria-label="Command" placeholder="Track the cube"><button id="mic">Record command</button></div>
+  <details id="selection"><summary>Select or review the cube</summary><p>Draw a tight box on frame 0.</p><canvas width="640" height="480"></canvas>
+  <label id="review" hidden>Review frame <input id="slide" type="range" min="0" max="15" value="0"><output></output></label></details>
+  <details id="connection"><summary>Worker connection</summary><input aria-label="Worker token" type="password" autocomplete="off" id="token"></details>
+  <div class="actions"><button id="run" disabled>Run / resume</button><button id="stop" disabled>Stop</button><span id="saved"></span></div>
+  <progress max="16" value="0" aria-label="Frames inspected"></progress><p role="status" aria-live="polite">Select the cube to prepare a read-only track.</p></section>`;
   const el=s=>root.querySelector(s), canvas=el("canvas"),ctx=canvas.getContext("2d");
   const path=location.pathname, controller=new AbortController(), say=s=>el("[role=status]").textContent=s;
   let seed, start, busy=false, first;
@@ -31,6 +37,7 @@
     const bg=document.querySelector("#cvat_canvas_background");
     const input=document.querySelector(".cvat-player-frame-selector input");
     const frame=input && /^\d+$/.test(input.value) ? Number(input.value) : -1;
+    el("#context").textContent="Task 2845121 · Job 4840523"+(frame>=0?" · Frame "+frame:"");
     const item=reviewed[frame];
     if(host.hidden||!(bg instanceof HTMLCanvasElement)||bg.width!==640||bg.height!==480||!item?.box||document.activeElement===input){
       outline.remove();return;
@@ -94,7 +101,7 @@
   canvas.onpointerdown=e=>{if(!busy&&first&&e.button===0){start=point(e);canvas.setPointerCapture(e.pointerId);draw(first)}};
   canvas.onpointermove=e=>{if(start)draw(first,rect(point(e)))};
   canvas.onpointercancel=()=>{start=null;if(first)draw(first,seed)};
-  canvas.onpointerup=e=>{if(!start)return;reviewed=[];scores=null;el("progress").value=0;el("#review").hidden=true;seed=rect(point(e));start=null;draw(first,seed);sessionStorage.setItem(key,JSON.stringify(seed));el("#run").disabled=false};
+  canvas.onpointerup=e=>{if(!start)return;reviewed=[];scores=null;el("#saved").textContent="";el("progress").value=0;el("#review").hidden=true;seed=rect(point(e));start=null;draw(first,seed);sessionStorage.setItem(key,JSON.stringify(seed));el("#run").disabled=false};
   async function wavFromRecording(blob) {
   const context = new AudioContext();
   try {
@@ -158,6 +165,7 @@
       const command=el("#cmd").value,token=el("#token").value;
       if(command.trim().toLowerCase().replace(/\.$/,"")!=="track the cube")throw Error("Supported command: track the cube");
       if(!token)throw Error("Enter the worker token first");
+      el("#selection").open=false;el("#connection").open=false;
       el("#review").hidden=true;
       for(let i=reviewed.length;i<16;i++){
         if(stopping)break;
@@ -166,8 +174,11 @@
           const data=await new Promise((res,rej)=>{const f=new FileReader();f.onload=()=>res(f.result.split(",")[1]);f.onerror=rej;f.readAsDataURL(blob)});
           if(controller.signal.aborted || location.pathname!==path) return;
           if(stopping)break;
-          const out=await chrome.runtime.sendMessage({type:"inspect",token,frame:{job:"2845121/4840523",command,seed,index:i,image:data}});
+          const out=await chrome.runtime.sendMessage({type:"inspect",token,frame:{job:"2845121/4840523",command,seed,index:i,image:data,receipt:true}});
           if(!out||out.error)throw Error(out?.error||"Worker unavailable");
+          if(out.frame!==i || !Number.isInteger(out.checkpoint?.saved) || out.checkpoint.saved<i+1 || out.checkpoint.saved>16)
+            throw Error("Worker checkpoint unavailable. Check the worker version before resuming.");
+          el("#saved").textContent=out.checkpoint.saved+"/16 journaled";
           const thumb=document.createElement("canvas");thumb.width=32;thumb.height=24;
           const small=thumb.getContext("2d");small.drawImage(pic,0,0,32,24);
           draw(pic,out.box);reviewed.push({blob,box:out.box,sample:small.getImageData(0,0,32,24).data});el("progress").value=reviewed.length;if(out.scores)scores=out.scores;

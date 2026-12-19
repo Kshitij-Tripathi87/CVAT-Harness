@@ -18,12 +18,16 @@ parser.add_argument("frames")
 parser.add_argument("movie")
 parser.add_argument("chromium")
 parser.add_argument("--command-wav", help="Browser fake microphone WAV saying track the cube")
+parser.add_argument("--screenshot", help="Save the compact HUD after completion")
 args = parser.parse_args()
 root = Path(__file__).resolve().parent
 token = secrets.token_urlsafe(32)
 with tempfile.TemporaryDirectory() as tmp:
+    config = Path(tmp) / "jobs.json"
+    config.write_text(json.dumps([dict(task_id=2845121, job_id=4840523, label="printed cube",
+                                      command="track the cube", frame_end=16, data_dir=str(Path(args.frames).resolve()))]))
     p = subprocess.Popen(
-        [sys.executable, str(root / "worker.py"), args.frames, tmp + "/w.db"],
+        [sys.executable, "-m", "inspection.cube.worker", tmp + "/w.db", "--jobs", str(config)],
         env={**os.environ, "HARNESS_CUBE_TOKEN": token},
         stdout=subprocess.DEVNULL,
     )
@@ -80,6 +84,7 @@ with tempfile.TemporaryDirectory() as tmp:
             page.wait_for_function(
                 """()=>{let c=document.querySelector('aside').shadowRoot.querySelector('canvas');return c.getContext('2d').getImageData(100,100,1,1).data[3]===255}"""
             )
+            page.locator("#selection summary").click()
             canvas = page.locator("aside canvas").bounding_box()
 
             def move(x, y):
@@ -92,6 +97,7 @@ with tempfile.TemporaryDirectory() as tmp:
             page.mouse.down()
             move(410, 259)
             page.mouse.up()
+            page.locator("#connection summary").click()
             page.locator("#token").fill(token)
             page.locator("#cmd").fill("track the cube")
             page.keyboard.press("Control+Alt+j")
@@ -110,6 +116,7 @@ with tempfile.TemporaryDirectory() as tmp:
             page.locator("#run").click()
             page.get_by_text("Stopped after 7/16", exact=False).wait_for()
             assert received == list(range(7))
+            assert page.locator("#saved").inner_text()=="7/16 journaled"
             if args.command_wav:
                 page.locator("#cmd").fill("")
                 page.keyboard.down("Control")
@@ -126,6 +133,9 @@ with tempfile.TemporaryDirectory() as tmp:
             page.get_by_text("16/16 suggestions", exact=False).wait_for(timeout=20000)
             print(page.locator("[role=status]").inner_text(), set(methods))
             assert received == list(range(16))
+            assert page.locator("#saved").inner_text()=="16/16 journaled"
+            if args.screenshot:
+                page.locator("aside").screenshot(path=args.screenshot)
             page.wait_for_function("""()=>document.querySelector('#cvat_canvas_background + canvas[aria-hidden="true"]')!==null""")
             assert set(methods) == {"GET"}
             b.close()

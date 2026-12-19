@@ -17,7 +17,10 @@ from urllib.error import HTTPError, URLError
 
 import cv2
 
-from worker import COMMAND, JOB, ROOT, iou
+from inspection.cube.worker import ROOT, iou
+
+COMMAND = "track the cube"
+JOB = "2845121/4840523"
 
 
 def check(frames, movie):
@@ -52,8 +55,11 @@ def check(frames, movie):
             return json.load(res)
 
     def session(db, indices):
+        config = db.parent / "jobs.json"
+        config.write_text(json.dumps([dict(task_id=2845121, job_id=4840523, label="printed cube",
+                                          command=COMMAND, frame_end=16, data_dir=str(frames.resolve()))]))
         proc = subprocess.Popen(
-            [sys.executable, str(ROOT / "worker.py"), str(frames), str(db)],
+            [sys.executable, "-m", "inspection.cube.worker", str(db), "--jobs", str(config)],
             env={**os.environ, "HARNESS_CUBE_TOKEN": token},
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
