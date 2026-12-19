@@ -150,6 +150,35 @@ class ContextSnapshot(Contract):
         )
 
 
+class InspectionCommand(Contract):
+    """A validated inspection plan. The model proposes; the controller re-checks it.
+
+    Frame ranges are half-open internally like every other contract; the UI
+    shows the inclusive range the annotator spoke.
+    """
+
+    schema_version: Literal["inspection-command.v1"] = "inspection-command.v1"
+    action: Literal["track_selected", "refine_selected", "annotate_all", "clarify"]
+    target_shape_id: str | None = None
+    frame_start: int = Field(default=0, ge=0)
+    frame_end: int = Field(default=0, ge=0)  # exclusive
+    needs_clarification: bool = False
+    question: str = Field(default="", max_length=256)
+    rationale: str = Field(default="", max_length=256)
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if self.action == "clarify" and not (self.needs_clarification and self.question):
+            raise ValueError("clarify requires needs_clarification and a question")
+        if self.action != "clarify" and self.needs_clarification:
+            raise ValueError("an executable action cannot be flagged as needing clarification")
+        if self.frame_end and self.frame_end <= self.frame_start:
+            raise ValueError("frame_end must exceed frame_start (half-open)")
+        if self.action in ("track_selected", "refine_selected") and not self.target_shape_id:
+            raise ValueError(f"{self.action} requires a target shape")
+        return self
+
+
 class Receipt(Contract):
     schema_version: Literal["receipt.v1"] = "receipt.v1"
     intent_digest: Digest
