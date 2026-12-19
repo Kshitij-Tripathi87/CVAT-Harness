@@ -21,13 +21,14 @@ class FakeS3:
             "ContentType": kwargs["ContentType"],
             "Metadata": kwargs["Metadata"],
             "ServerSideEncryption": kwargs["ServerSideEncryption"],
+            "SSEKMSKeyId": kwargs["SSEKMSKeyId"],
             "ContentLength": len(kwargs["Body"]),
         }
 
     def get_object(self, *, Bucket, Key):
         item = self.objects[(Bucket, Key)]
         return {
-            **{key: item[key] for key in ("ContentType", "Metadata", "ServerSideEncryption", "ContentLength")},
+            **{key: item[key] for key in ("ContentType", "Metadata", "ServerSideEncryption", "SSEKMSKeyId", "ContentLength")},
             "Body": BytesIO(item["Body"]),
         }
 
