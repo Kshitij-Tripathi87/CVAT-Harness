@@ -3,6 +3,8 @@ import json
 import os
 import sys
 import tempfile
+import time
+from urllib.error import URLError
 import subprocess
 import secrets
 import argparse
@@ -42,9 +44,23 @@ cube_runs.CubeRuns.advance=advance
 runpy.run_module("inspection.cube.worker",run_name="__main__")
 """
     def start_worker():
-        return subprocess.Popen([sys.executable, "-c", wrapper, tmp + "/w.db", "--jobs", str(config)],
+        proc = subprocess.Popen([sys.executable, "-c", wrapper, tmp + "/w.db", "--jobs", str(config)],
             env={**os.environ, "HARNESS_CUBE_TOKEN": token, "TEST_GATE": str(gate)},
             stdout=subprocess.DEVNULL)
+        probe = Request("http://127.0.0.1:8913/jobs",
+                        headers={"Authorization": "Bearer " + token})
+        deadline = time.monotonic() + 10
+        while proc.poll() is None and time.monotonic() < deadline:
+            try:
+                with urlopen(probe, timeout=1) as response:
+                    if any(job["job_id"] == 4840523 for job in json.load(response)["jobs"]):
+                        return proc
+            except URLError:
+                time.sleep(.05)
+        proc.kill()
+        proc.wait()
+        raise RuntimeError("Cube worker failed to become ready")
+
     p = start_worker()
     try:
         cap = cv2.VideoCapture(args.movie)
@@ -79,14 +95,14 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
                 speech = payload["type"] == "speech"
                 kind = payload["type"]
                 received.append((kind, payload.get("run_id")))
-                endpoint = {"submit":"run","speech":"speech"}.get(kind)
+                endpoint = {"submit":"run","speech":"speech","selection":"selection","jobs":"jobs"}.get(kind)
                 if endpoint is None:
                     endpoint="runs/"+payload["run_id"]+("" if kind=="status" else "/"+kind)
                 req = Request(
                     "http://localhost:8913/" + endpoint,
-                    method="GET" if kind=="status" else "POST",
+                    method="GET" if kind in ("status","jobs") else "POST",
                     data=(base64.b64decode(payload["wav"]) if speech else
-                          json.dumps(payload["spec"]).encode() if kind=="submit" else None),
+                          json.dumps(payload["spec"]).encode() if kind in ("submit","selection") else None),
                     headers={
                         "Authorization": "Bearer " + payload["token"],
                         "Content-Type": "audio/wav" if speech else "application/json",
@@ -101,10 +117,11 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
                 """() => {window.chrome={runtime:{sendMessage:window.testBridge}};const original=Element.prototype.attachShadow;Element.prototype.attachShadow=function(s){return original.call(this,{mode:'open'})}}"""
             )
             page.add_script_tag(path=str(root / "extension/panel.js"))
+            page.locator("#token").fill(token)
+            page.locator("#token").press("Tab")
             page.wait_for_function(
                 """()=>{let c=document.querySelector('aside').shadowRoot.querySelector('canvas');return c.getContext('2d').getImageData(100,100,1,1).data[3]===255}"""
             )
-            page.locator("#selection summary").click()
             canvas = page.locator("aside canvas").bounding_box()
 
             def move(x, y):
@@ -117,7 +134,6 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
             page.mouse.down()
             move(410, 259)
             page.mouse.up()
-            page.locator("#connection summary").click()
             page.locator("#token").fill(token)
             page.locator("#cmd").fill("track the cube")
             page.keyboard.press("Control+Alt+j")
@@ -144,8 +160,8 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
             page.reload()
             page.evaluate("""() => {window.chrome={runtime:{sendMessage:window.testBridge}};const original=Element.prototype.attachShadow;Element.prototype.attachShadow=function(s){return original.call(this,{mode:'open'})}}""")
             page.add_script_tag(path=str(root / "extension/panel.js"))
-            page.locator("#connection summary").click()
             page.locator("#token").fill(token)
+            page.locator("#token").press("Tab")
             page.evaluate("""async()=>{let img=new Image();img.src='/frame?number=0';await img.decode();document.querySelector('#cvat_canvas_background').getContext('2d').drawImage(img,0,0)}""")
 
             if args.command_wav:
@@ -167,21 +183,35 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
             assert ("resume",run_id) in received
             assert all(value==run_id for kind,value in received if kind in ("status","pause","resume"))
             print("Stopped at 7, reloaded browser, restarted worker and resumed the same run ID")
-            assert page.locator("#saved").inner_text()=="16/16 journaled"
+            assert page.locator("progress").get_attribute("value")=="16"
             if args.screenshot:
                 page.locator("aside").screenshot(path=args.screenshot)
             page.wait_for_function("""()=>document.querySelector('#cvat_canvas_background + canvas[aria-hidden="true"]')!==null""")
+            # Change both the frame and the canvas transform as a CVAT operator would.
+            for frame_index in (3, 9, 15):
+                page.evaluate("""async idx=>{
+                    const bg=document.querySelector("#cvat_canvas_background");
+                    const image=new Image(); image.src="/frame?number="+idx; await image.decode();
+                    bg.getContext("2d").drawImage(image,0,0);
+                    document.querySelector(".cvat-player-frame-selector input").value=String(idx);
+                    bg.style.transform="translate("+idx+"px,10px) scale(1.5)";
+                }""", frame_index)
+                page.wait_for_function("""()=>{
+                    const bg=document.querySelector("#cvat_canvas_background");
+                    const overlay=bg.nextElementSibling;
+                    return overlay?.matches('canvas[aria-hidden="true"]') &&
+                        getComputedStyle(bg).transform===getComputedStyle(overlay).transform;
+                }""")
             assert set(methods) == {"GET"}
             # Start another selection, then disconnect while the eighth frame is gated.
             gate.unlink()
-            page.locator("#selection summary").click()
             canvas = page.locator("aside canvas").bounding_box()
             move(305,140)
             page.mouse.down()
             move(407,257)
             page.mouse.up()
             page.locator("#run").click()
-            page.get_by_text("7/16 journaled",exact=True).wait_for()
+            page.get_by_text("7/16 journaled",exact=False).wait_for()
             second_id = next(value for kind,value in reversed(received) if kind=="status")
             assert second_id != run_id
             page.close()
@@ -190,8 +220,6 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
             gate.touch()
             p=start_worker()
             # Only observe the restarted worker. No browser resubmission or resume request.
-            import time
-            from urllib.error import URLError
             deadline=time.monotonic()+12
             while time.monotonic()<deadline:
                 try:
@@ -213,3 +241,4 @@ runpy.run_module("inspection.cube.worker",run_name="__main__")
     finally:
         p.kill()
         p.wait()
+
