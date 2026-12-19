@@ -27,7 +27,8 @@ def pg_store():
         connection.execute(
             "TRUNCATE harness_stage_events,harness_outbox,harness_stage_jobs RESTART IDENTITY CASCADE"
         )
-    factory = lambda: psycopg.connect(dsn)
+    def factory():
+        return psycopg.connect(dsn)
     return PostgresStageStore(factory), factory
 
 
