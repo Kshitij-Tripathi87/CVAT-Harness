@@ -97,6 +97,7 @@ class StageStore(Protocol):
         capabilities: frozenset[str],
         *,
         lease_seconds: float,
+        job_id: str | None = None,
         now: float | None = None,
     ) -> StageLease | None: ...
 
