@@ -21,11 +21,13 @@ import sqlite3
 import cv2
 from PIL import Image
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 import numpy as np
 import uvicorn
 
 from inspection.cube.jobs import InspectionJob, JobRegistry
 from inspection.cube.cube_runs import CubeRuns
+from inspection.cube.voice import SarvamSpeech, SpeechProviderError, validate_audio
 
 ROOT = Path(__file__).resolve().parent
 
@@ -53,7 +55,11 @@ def command_plan(data, registry):
     command = data.get("command")
     if not isinstance(command, str) or not command.strip() or len(command) > 512:
         raise ValueError("Enter a command")
-    if command.strip().lower().rstrip(".") != job.command:
+    normalized = " ".join(command.strip().lower().rstrip(".!?").split())
+    aliases = {"track the cube", "track cube", "follow the cube", "follow cube",
+               "track this cube", "track the selected cube", "track the cube to the end",
+               "track this cube to the end", "track the cube throughout the video"}
+    if normalized != job.command and not (job.command == "track the cube" and normalized in aliases):
         raise ValueError("Command is not supported for this job")
     seed = data.get("seed")
     if seed is None:
@@ -66,7 +72,7 @@ def command_plan(data, registry):
         raise ValueError("Invalid selection")
     if type(data.get("frame")) is not int or data["frame"] != job.frame_start:
         raise ValueError("Select the object on the first frame")
-    return {"action": "track_preview", "job": job.key, "seed": seed,
+    return {"action": "track_preview", "job": job.key, "seed": seed, "command": job.command,
             "frame_start": job.frame_start, "frame_end": job.frame_end - 1}
 
 
@@ -202,7 +208,7 @@ class Worker:
             raise ValueError("cannot encode source frame")
         return self.step(index, buf.tobytes(), seed, self.job.command)
 
-def app(workers, registry, token, runner, ledger):
+def app(workers, registry, token, runner, ledger, cloud_speech=None):
     operators = json.loads(os.environ.get("HARNESS_OPERATOR_TOKENS", "{}"))
     if not isinstance(operators, dict) or any(
         not user or not isinstance(secret, str) or len(secret) < 32 or not secret.isascii()
@@ -298,12 +304,13 @@ def app(workers, registry, token, runner, ledger):
                 raise HTTPException(403)
             plan_input = dict(data)
             plan_input.setdefault("frame", 0)
-            if command_plan(plan_input, registry)["action"] != "track_preview":
+            plan = command_plan(plan_input, registry)
+            if plan["action"] != "track_preview":
                 raise ValueError("Selection required")
             worker = workers[data["job"]]
             # Validate the selected Cloud frame, box and command before queuing.
             # The worker enforces its own permitted command and half-open frame range.
-            worker.step(0, base64.b64decode(data["image"], validate=True), data["seed"], data["command"])
+            worker.step(0, base64.b64decode(data["image"], validate=True), data["seed"], plan["command"])
             run_id, created = runner.submit(user, worker, data["seed"])
             return {"run_id": run_id, "created": created, "job": worker.job.key}
         except (KeyError, ValueError, TypeError, OSError) as exc:
@@ -326,15 +333,15 @@ def app(workers, registry, token, runner, ledger):
             raise HTTPException(404, "Unknown run") from None
 
     @api.post("/speech")
-    async def speech(request: Request):
-        from pocketsphinx import Decoder
-
+    async def speech(request: Request, x_speech_provider: str = Header(default="local"),
+                     x_speech_language: str = Header(default="auto")):
         raw = bytearray()
         async for chunk in request.stream():
             if len(raw) + len(chunk) > 320100:
                 raise HTTPException(413)
             raw.extend(chunk)
         try:
+            validate_audio(bytes(raw))
             with wave.open(BytesIO(raw)) as clip:
                 if (clip.getnchannels(), clip.getsampwidth(), clip.getframerate()) != (
                     1,
@@ -348,6 +355,13 @@ def app(workers, registry, token, runner, ledger):
             samples = np.frombuffer(pcm, dtype="<i2").astype(float)
             if np.sqrt(np.mean(samples**2)) < 32:
                 raise ValueError()
+            if x_speech_provider == "sarvam":
+                if cloud_speech is None:
+                    raise HTTPException(503, "Cloud speech is not configured")
+                return await run_in_threadpool(cloud_speech.transcribe, bytes(raw), x_speech_language)
+            if x_speech_provider != "local":
+                raise ValueError()
+            from pocketsphinx import Decoder
             decoder = Decoder(samprate=16000, loglevel="ERROR")
             decoder.add_jsgf_string(
                 "commands",
@@ -363,6 +377,8 @@ def app(workers, registry, token, runner, ledger):
             if not hypothesis or hypothesis.hypstr not in registry.commands():
                 raise ValueError()
             return {"transcript": hypothesis.hypstr}
+        except SpeechProviderError as exc:
+            raise HTTPException(503, str(exc)) from None
         except (wave.Error, EOFError, ValueError):
             raise HTTPException(
                 422, "Repeat the inspection command or type it"
@@ -419,7 +435,11 @@ if __name__ == "__main__":
     for job in registry.jobs():
         workers[job.key] = Worker(Path(job.data_dir), args.journal, job)
     runner = CubeRuns(args.journal, workers)
+    cloud_speech = None
+    if os.environ.get("HARNESS_SARVAM_CALL_LIMIT"):
+        cloud_speech = SarvamSpeech(os.environ.get("SARVAM_API_KEY", ""),
+                                    int(os.environ["HARNESS_SARVAM_CALL_LIMIT"]))
     uvicorn.run(
-        app(workers, registry, token, runner, ledger), host="127.0.0.1", port=8913
+        app(workers, registry, token, runner, ledger, cloud_speech), host="127.0.0.1", port=8913
     )
 
