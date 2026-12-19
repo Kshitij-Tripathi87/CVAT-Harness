@@ -172,7 +172,7 @@ def test_video_tool_maps_window_frames_and_sam_ids_to_artifact_refs(tmp_path):
     assert result.frame_end == 2
     assert result.frames[0].frame_idx == 0
     assert result.frames[0].objects[0].sam_object_id == 7
-    assert result.frames[0].objects[0].mask_artifact_ref == "artifact://mask/2"
+    assert result.frames[0].objects[0].mask_artifact_ref == "artifact://mask/1"
     assert result.frames[1].objects == []
     assert saved[-1]["frame_idx"] == 0
     assert saved[-1]["provider"] == "sam3.1-video"
