@@ -91,6 +91,17 @@ def _store_mask(
     return ref, digest
 
 
+def _artifact_scope(context: ContextSnapshot) -> dict[str, str]:
+    values = {
+        "organization_id": context.organization_id,
+        "project_id": context.project_id,
+        "run_id": context.run_id,
+    }
+    if any(not value for value in values.values()):
+        raise ToolError("vision artifacts require authenticated organization, project and run context")
+    return {key: str(value) for key, value in values.items()}
+
+
 def _validate_label(
     label_name: str | None,
     context: ContextSnapshot,
@@ -128,6 +139,7 @@ def register_sam3_tools(
 
     def segment_image(args: Sam3SegmentImageInput, context: ContextSnapshot) -> Sam3SegmentImageOutput:
         label = _validate_label(args.label_name, context, label_resolver)
+        scope = _artifact_scope(context)
         try:
             rgb = frame_loader(context.task_id, context.frame_idx)
             candidates = backend.segment_image(
@@ -142,6 +154,7 @@ def register_sam3_tools(
                     candidate.mask,
                     writer=mask_writer,
                     metadata={
+                        **scope,
                         "task_id": context.task_id,
                         "frame_idx": context.frame_idx,
                         "provider": "sam3-image",
@@ -190,6 +203,7 @@ def register_sam3_tools(
     if window_resolver is not None:
         def track_window(args: Sam3TrackWindowInput, context: ContextSnapshot) -> Sam3TrackWindowOutput:
             label = _validate_label(args.label_name, context, label_resolver)
+            scope = _artifact_scope(context)
             if args.frame_end <= args.frame_start:
                 raise ToolError("video window must use a non-empty half-open frame range")
             if not args.frame_start <= context.frame_idx < args.frame_end:
@@ -223,6 +237,7 @@ def register_sam3_tools(
                             obj.mask,
                             writer=mask_writer,
                             metadata={
+                                **scope,
                                 "task_id": context.task_id,
                                 "frame_idx": global_frame,
                                 "provider": "sam3.1-video",
