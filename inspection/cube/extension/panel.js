@@ -24,7 +24,7 @@
     :host{color-scheme:dark}section{background:#17212a;color:#eff3f5;padding:12px;border:1px solid #506371;border-radius:9px;font:13px system-ui;max-height:80vh;overflow:auto}
     header,.actions{display:flex;align-items:center;justify-content:space-between;gap:6px}
     canvas{width:100%;display:block;touch-action:none;cursor:crosshair}input,button{font:inherit}
-    button,input{border:1px solid #5b6f7b;border-radius:4px;background:#24323e;color:inherit;padding:5px}
+    button,input,select{border:1px solid #5b6f7b;border-radius:4px;background:#24323e;color:inherit;padding:5px}
     button:disabled{opacity:.55}label{display:block;margin:6px 0}#cmd{width:62%}progress{width:100%}
     [role=status]{min-height:1.3em;margin:6px 0 0}
   </style><section>
@@ -33,6 +33,9 @@
   <canvas width="640" height="480"></canvas>
   <label>Command <input id="cmd" placeholder="speak or type the command"></label>
   <label>Worker token <input type="password" autocomplete="off" id="token"></label>
+  <label>Speech recognition <select id="speech-provider"><option value="local">Local worker · English</option><option value="sarvam">Sarvam · audio sent to cloud</option></select></label>
+  <label>Speech language <select id="speech-language"><option value="auto">Detect English / Hindi / mixed</option><option value="en-IN">English</option><option value="hi-IN">Hindi</option></select></label>
+  <label><input type="checkbox" id="spoken-replies"> Spoken replies via browser voice</label>
   <div class="actions"><button id="mic">Record command</button><button id="run" disabled>Run / resume</button><button id="stop" disabled>Stop</button></div>
   <progress max="16" value="0" aria-label="Frames processed"></progress>
   <label id="review" hidden>Review frame <input id="slide" type="range" min="0" max="0" value="0"><output></output></label>
@@ -41,6 +44,14 @@
   const el=s=>root.querySelector(s), canvas=el("canvas"), ctx=canvas.getContext("2d");
   const path=location.pathname, controller=new AbortController();
   const say=s=>el("[role=status]").textContent=s;
+  function speak(english,hindi){
+    if(!el("#spoken-replies").checked||!("speechSynthesis" in window))return;
+    window.speechSynthesis.cancel();
+    const useHindi=el("#speech-language").value==="hi-IN";
+    const utterance=new SpeechSynthesisUtterance(useHindi?hindi:english);
+    utterance.lang=useHindi?"hi-IN":"en-IN";
+    window.speechSynthesis.speak(utterance);
+  }
   let job, seed, start, busy=false, first, firstBlob, stopping=false, runId, poll, reviewed=[], scores, permitted=[];
 
   async function call(msg){
@@ -107,6 +118,7 @@
   // -- lifecycle ---------------------------------------------------------
   function close(){
     controller.abort();outline.remove();clearInterval(timer);clearInterval(poll);
+    if("speechSynthesis" in window)window.speechSynthesis.cancel();
     first?.close();host.remove();
   }
   const timer=setInterval(()=>{if(location.pathname!==path)close();else syncOverlay()},150);
@@ -182,7 +194,9 @@
     if(rec?.state==="recording"){rec.stop();return}
     let stream;
     try{
+      if("speechSynthesis" in window)window.speechSynthesis.cancel();
       if(!el("#token").value)throw Error("Enter the worker token first");
+      const speechContext=JSON.stringify(seed);
       mic.disabled=true;
       stream=await navigator.mediaDevices.getUserMedia({audio:true});
       if(controller.signal.aborted){stream.getTracks().forEach(t=>t.stop());return}
@@ -194,13 +208,18 @@
       rec.onstop=async()=>{
         keyCapture=false;clearTimeout(stop);stream.getTracks().forEach(t=>t.stop());mic.disabled=true;
         try{
-          if(controller.signal.aborted)return;
+          if(controller.signal.aborted||location.pathname!==path)return;
+          if(JSON.stringify(seed)!==speechContext)throw Error("Selection changed. Record the command again.");
           const wav=new Uint8Array(await wavFromRecording(new Blob(parts,{type:rec.mimeType})));
           let bytes="";for(const n of wav)bytes+=String.fromCharCode(n);
-          const out=await call({type:"speech",token:el("#token").value,wav:btoa(bytes)});
+          const out=await call({type:"speech",token:el("#token").value,wav:btoa(bytes),
+            provider:el("#speech-provider").value,language:el("#speech-language").value});
+          if(controller.signal.aborted||location.pathname!==path)return;
+          if(JSON.stringify(seed)!==speechContext)throw Error("Selection changed. Record the command again.");
           if(!out.transcript)throw Error("Command not recognized");
           el("#cmd").value=out.transcript;
-          say("Review the transcript and submit.");
+          say(out.translated_to_english ? "Translated to English. Review the command before running." : "Review the transcript and submit.");
+          speak("Please review the command before running.", "शुरू करने से पहले कृपया निर्देश की जाँच करें।");
         }catch(e){say(e.message)}finally{mic.textContent="Record command";mic.disabled=false}
       };
       rec.start();mic.textContent="Stop recording";mic.disabled=false;
@@ -290,6 +309,8 @@
     const visible=reviewed.filter(item=>item.box).length;
     const score=boxes.at(-1)?.scores;
     say(`${visible}/${reviewed.length} suggestions · Mean box IoU ${score.mean_box_iou.toFixed(3)} on ${score.scored_frames} reference frames · ${score.at_50} at IoU ≥ 0.5. No annotations saved.`);
+    speak(`Preview ready. ${visible} of ${reviewed.length} frames have suggestions.`,
+      `प्रीव्यू तैयार है। ${reviewed.length} में से ${visible} फ्रेम में सुझाव हैं।`);
     el("#review").hidden=reviewed.length===0;
     const slide=el("#slide");slide.max=Math.max(0,reviewed.length-1);slide.value=slide.max;el("output").value=slide.value;
     slide.oninput=async()=>{
