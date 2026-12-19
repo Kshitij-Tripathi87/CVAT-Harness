@@ -89,7 +89,7 @@ class RetryableStageError(RuntimeError):
 class StageStore(Protocol):
     """Atomic stage ledger; production implementations use PostgreSQL."""
 
-    def enqueue(self, request: StageJobRequest) -> str: ...
+    def enqueue(self, request: StageJobRequest, *, now: float | None = None) -> str: ...
 
     def claim(
         self,
