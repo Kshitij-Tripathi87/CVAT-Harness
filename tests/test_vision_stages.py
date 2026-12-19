@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 from io import BytesIO
-from hashlib import sha256
+import json
+
 
 import numpy as np
 from PIL import Image
 
-from sentinel.runtime.contracts import StageJobRequest, WorkerProfile
+from sentinel.runtime.contracts import ArtifactRef, StageJobRequest, WorkerProfile
 from sentinel.runtime.local.artifacts import LocalArtifactStore
 from sentinel.runtime.local.sqlite_stage_store import SQLiteStageStore
 from sentinel.runtime.worker import StageWorker
@@ -70,9 +71,8 @@ def test_local_stage_worker_executes_canonical_mask_geometry(tmp_path):
     assert output["bbox_xyxy"] == [2, 2, 18, 14]
     assert output["components_count"] == 2
     assert output["polygon_export_allowed"] is True
-    rle_ref = __import__("sentinel.runtime.contracts", fromlist=["ArtifactRef"]).ArtifactRef(**output["rle_artifact"])
+    rle_ref = ArtifactRef(**output["rle_artifact"])
     rle_bytes = artifacts.get(rle_ref, scope=SCOPE)
-    import json
     np.testing.assert_array_equal(decode_mask_rle(json.loads(rle_bytes)), mask > 0)
 
 
@@ -129,9 +129,7 @@ def test_local_stage_worker_executes_cpu_optical_flow_and_persists_mask(tmp_path
     output = snapshot.output
     assert output["abstained"] is False
     assert output["bbox_xyxy"] == [8, 10, 16, 20]
-    persisted = __import__("sentinel.runtime.contracts", fromlist=["ArtifactRef"]).ArtifactRef(
-        **output["mask_artifact"]
-    )
+    persisted = ArtifactRef(**output["mask_artifact"])
     propagated = artifacts.get(persisted, scope=SCOPE)
     decoded = np.frombuffer(propagated, dtype=np.uint8).reshape(h, w)
     assert decoded[10:20, 8:16].sum() >= 70
