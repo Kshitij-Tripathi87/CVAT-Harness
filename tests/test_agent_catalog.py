@@ -154,3 +154,26 @@ def test_catalog_profile_schema_accepts_namespaced_ids():
         tool_allowlist=["sam.segment_image", "sam.track_window"],
     )
     assert release.schema_version == "agent-release.v1"
+
+
+def test_agent_availability_checks_runtime_and_approved_model_profiles():
+    registry = ToolRegistry()
+    registry.register(
+        Tool(
+            name="sam.segment_image",
+            description="segment a frame",
+            input_schema=Args,
+            output_schema=Result,
+            risk="inference",
+            handler=lambda args, _ctx: Result(value=args.query),
+        )
+    )
+    catalog = build_agent_catalog(
+        registry,
+        runtime_capabilities=frozenset(),
+        available_model_roles=frozenset(),
+    )
+    availability = catalog.availability("vision.segmentation.sam3")
+    assert availability.available is False
+    assert availability.missing_runtime_capabilities == ("vision.sam3.image",)
+    assert availability.missing_model_roles == ("sam3-image",)
