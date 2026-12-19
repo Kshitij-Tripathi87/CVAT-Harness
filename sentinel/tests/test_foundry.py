@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from sentinel.core.schemas import ContextSnapshot, InspectionCommand
+from sentinel.core.schemas import ContextSnapshot
 from sentinel.vlm.foundry import FoundryConfig, FoundryError, FoundryPlanner, build_prompt
 
 
