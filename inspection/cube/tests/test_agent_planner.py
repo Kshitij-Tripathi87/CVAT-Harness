@@ -28,7 +28,8 @@ def test_bedrock_contract(text, intent):
     client = Mock()
     client.converse.return_value = answer({'intent': intent})
     assert BedrockPlanner(client)(text) == {'intent': intent}
-    assert client.converse.call_args.kwargs['messages'][0]['content'] == [{'text': text}]
+    sent = json.loads(client.converse.call_args.kwargs['messages'][0]['content'][0]['text'])
+    assert sent == {'command': text}
     assert client.converse.call_args.kwargs['inferenceConfig']['maxTokens'] == 128
 
 
@@ -41,6 +42,46 @@ def test_invalid_model_tool(value):
     client.converse.return_value = answer(value)
     with pytest.raises(PlannerError):
         BedrockPlanner(client)('hello')
+
+
+def test_clarification_turn_is_bounded_and_validated():
+    client = Mock()
+    client.converse.return_value = answer({'intent': 'track_preview'})
+    BedrockPlanner(client)('yes, the cube', 'clarify_object', 'yes')
+    sent = json.loads(client.converse.call_args.kwargs['messages'][0]['content'][0]['text'])
+    assert sent == {'command': 'yes, the cube', 'prior_question': 'clarify_object',
+                    'prior_answer': 'yes'}
+    # The answer is data: it can never introduce a new intent or bypass validation.
+    for bad in [('yes', 'clarify_object', None), ('yes', 'track_preview', 'yes'),
+                ('yes', 'clarify_object', '   '), ('yes', 'clarify_object', 'x' * 513)]:
+        with pytest.raises(PlannerError):
+            BedrockPlanner(client)(*bad)
+
+
+def test_agentcore_payload_carries_the_clarification():
+    client = Mock()
+    client.invoke_agent_runtime.return_value = {'response': io.BytesIO(b'{"intent":"track_preview"}')}
+    AgentCorePlanner(client, 'arn')('haan, wahi cube', 'clarify_object', 'haan')
+    assert json.loads(client.invoke_agent_runtime.call_args.kwargs['payload']) == {
+        'command': 'haan, wahi cube', 'prior_question': 'clarify_object', 'prior_answer': 'haan'}
+    client.reset_mock()
+    with pytest.raises(PlannerError):  # rejected before any network call
+        AgentCorePlanner(client, 'arn')('yes', 'clarify_object', None)
+    client.invoke_agent_runtime.assert_not_called()
+
+
+def test_runtime_accepts_bounded_clarification_payload():
+    seen = {}
+
+    def planner(command, prior_question=None, prior_answer=None):
+        seen.update(command=command, q=prior_question, a=prior_answer)
+        return {'intent': 'track_preview'}
+
+    assert handle({'command': 'yes', 'prior_question': 'clarify_object', 'prior_answer': 'haan'},
+                  planner) == {'intent': 'track_preview'}
+    assert seen == {'command': 'yes', 'q': 'clarify_object', 'a': 'haan'}
+    with pytest.raises(PlannerError):
+        handle({'command': 'yes', 'prior_question': 'write', 'prior_answer': 'yes'}, planner)
 
 
 def test_remote_roundtrip():

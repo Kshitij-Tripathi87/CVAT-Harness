@@ -49,6 +49,25 @@ def validate_text(text):
     return text
 
 
+MAX_ANSWER = 512
+
+
+def validate_turn(text, prior_question, prior_answer):
+    """One command, optionally answering the planner's previous question.
+
+    The answer is data like any other text: it can clarify, but it never
+    authorizes a new operation (the choice stays in CHOICES).
+    """
+    text = validate_text(text)
+    if prior_question is None and prior_answer is None:
+        return {'command': text}
+    if prior_question not in CHOICES[1:] or not isinstance(prior_answer, str) \
+            or not prior_answer.strip() or len(prior_answer) > MAX_ANSWER:
+        raise PlannerError('Invalid clarification; restate the command.')
+    return {'command': text, 'prior_question': prior_question,
+            'prior_answer': prior_answer.strip()}
+
+
 class CallBudget:
     """Durable, atomic reservations, including failed calls. Never auto replenished."""
     def __init__(self, path, limit):
@@ -70,11 +89,12 @@ class BedrockPlanner:
     def __init__(self, client, model=MODEL):
         self.client, self.model = client, model
 
-    def __call__(self, text):
-        text = validate_text(text)
+    def __call__(self, text, prior_question=None, prior_answer=None):
+        turn = validate_turn(text, prior_question, prior_answer)
+        user = json.dumps(turn, sort_keys=True)
         try:
             result = self.client.converse(modelId=self.model, system=[{'text': SYSTEM}],
-                messages=[{'role': 'user', 'content': [{'text': text}]}],
+                messages=[{'role': 'user', 'content': [{'text': user}]}],
                 inferenceConfig={'maxTokens': 128, 'temperature': 0},
                 toolConfig={'tools': [TOOL], 'toolChoice': {'any': {}}})
             blocks = result['output']['message']['content']
@@ -92,13 +112,13 @@ class AgentCorePlanner:
     def __init__(self, client, arn):
         self.client, self.arn = client, arn
 
-    def __call__(self, text):
-        text = validate_text(text)
+    def __call__(self, text, prior_question=None, prior_answer=None):
+        turn = validate_turn(text, prior_question, prior_answer)
         try:
             response = self.client.invoke_agent_runtime(agentRuntimeArn=self.arn,
                 runtimeSessionId=str(uuid.uuid4()), contentType='application/json',
                 accept='application/json', qualifier='DEFAULT',
-                payload=json.dumps({'command': text}).encode())
+                payload=json.dumps(turn).encode())
             with closing(response['response']) as body:
                 raw = body.read(4097)
             if len(raw) > 4096:
@@ -128,7 +148,7 @@ def configured_planner(database):
     else:
         backend = AgentCorePlanner(aws_client('bedrock-agentcore'), os.environ['HARNESS_AGENTCORE_ARN'])
 
-    def invoke(text):
+    def invoke(text, prior_question=None, prior_answer=None):
         budget.reserve()
-        return backend(text)
+        return backend(text, prior_question, prior_answer)
     return invoke
