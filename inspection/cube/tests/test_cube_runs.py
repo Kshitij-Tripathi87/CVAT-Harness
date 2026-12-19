@@ -1,6 +1,5 @@
 """Durable cube runs: idempotency, owner isolation, fencing and fault outcomes."""
 
-import json
 from types import SimpleNamespace
 
 import pytest
