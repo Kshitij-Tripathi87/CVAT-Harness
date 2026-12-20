@@ -3,6 +3,7 @@ import json
 import os
 import sqlite3
 import uuid
+from sentinel.core.deployment_policy import DataEgressPolicy
 from contextlib import closing
 
 PUBLIC_JOB = '2845121/4840523'
@@ -140,7 +141,9 @@ def configured_planner(database):
     mode = os.environ.get('HARNESS_PLANNER', 'local')
     if mode == 'local':
         return None
-    if mode not in ('bedrock', 'agentcore') or os.environ.get('HARNESS_PUBLIC_TEXT_CONSENT') != 'yes':
+    egress = DataEgressPolicy.from_env()
+    if (mode not in ('bedrock', 'agentcore') or os.environ.get('HARNESS_PUBLIC_TEXT_CONSENT') != 'yes'
+            or egress.profile != 'development_cloud'):
         raise ValueError('Cloud planner requires explicit public-text consent and a supported mode')
     budget = CallBudget(database, int(os.environ['HARNESS_PLANNER_CALL_LIMIT']))
     if mode == 'bedrock':
@@ -149,6 +152,9 @@ def configured_planner(database):
         backend = AgentCorePlanner(aws_client('bedrock-agentcore'), os.environ['HARNESS_AGENTCORE_ARN'])
 
     def invoke(text, prior_question=None, prior_answer=None):
+        turn = validate_turn(text, prior_question, prior_answer)
+        if any(not egress.allows_external("text", value.encode("utf-8")) for value in turn.values()):
+            raise PlannerError("Cloud text not approved for this deployment and payload")
         budget.reserve()
         return backend(text, prior_question, prior_answer)
     return invoke

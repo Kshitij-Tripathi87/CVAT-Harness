@@ -1,3 +1,5 @@
+from hashlib import sha256
+from sentinel.core.deployment_policy import DataEgressPolicy
 import io
 import json
 from unittest.mock import Mock
@@ -116,7 +118,7 @@ def test_api_clarify_confirm_and_canonical_path():
     runner = Mock()
     worker = Mock()
     worker.job = registry.jobs()[0]
-    client = TestClient(app({'2845121/4840523': worker}, registry, 'x'*32, runner, Mock(), planner=planner))
+    client = TestClient(app({'2845121/4840523': worker}, registry, 'x'*32, runner, Mock(), planner=planner, egress_policy=DataEgressPolicy("development_cloud", tuple(("text", sha256(t.encode()).hexdigest()) for t in ("track it", "cube ko end tak follow karo")))))
     headers = {'Authorization': 'Bearer ' + 'x'*32}
     data = {'job': '2845121/4840523', 'seed': [302,138,410,259], 'frame': 0, 'command': 'track it'}
     assert client.post('/command', json={**data, 'frame': 5}, headers=headers).status_code == 400

@@ -10,8 +10,8 @@ using Microsoft.Win32;
 //
 // The desktop is the interaction surface, not the intelligence: it stores the
 // connection settings, opens the active CVAT job, and shows the agent's state.
-// Models, the agent loop and every CVAT write live on the server. The worker
-// token is saved per user in the registry and is never displayed or logged.
+// Models and the agent loop live on the server. The tray stores no worker
+// token; the read-only HUD accepts a transient session token.
 //
 // Compiled with the .NET Framework compiler, so it stays within C# 5.
 internal static class Companion
@@ -84,7 +84,6 @@ internal static class Companion
     private sealed class Settings
     {
         public string Server { get; set; }
-        public string Token { get; set; }
     }
 
     [STAThread]
@@ -94,6 +93,10 @@ internal static class Companion
         using (var instance = new Mutex(true, @"Local\CVATHarnessInspectionTray", out first))
         {
             if (!first) return;
+            using (var key = Registry.CurrentUser.OpenSubKey(KeyPath, true))
+            {
+                if (key != null) key.DeleteValue("Token", false);
+            }
             Application.EnableVisualStyles();
             using (var menu = new ContextMenuStrip())
             using (var icon = new NotifyIcon())
@@ -104,7 +107,7 @@ internal static class Companion
                 server.Enabled = false;
                 var status = new ToolStripMenuItem("Ready") { Enabled = false };
                 menu.Items.Add(server);
-                menu.Items.Add("Configure server and token…", null, (s, e) => ShowSettings());
+                menu.Items.Add("Configure server…", null, (s, e) => ShowSettings());
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("Open inspection job", null, (s, e) => OpenJob());
                 menu.Items.Add("Show HUD in active CVAT tab", null, (s, e) => ShowHudHint());
@@ -143,7 +146,6 @@ internal static class Companion
             return new Settings
             {
                 Server = key == null ? null : key.GetValue("Server") as string,
-                Token = key == null ? null : key.GetValue("Token") as string,
             };
         }
     }
@@ -167,19 +169,16 @@ internal static class Companion
                 Width = 380,
                 Text = settings.Server ?? "http://127.0.0.1:8913",
             };
-            var token = new TextBox { Left = 12, Top = 68, Width = 380, UseSystemPasswordChar = true };
             var save = new Button
             {
                 Text = "Save",
                 Left = 300,
-                Top = 100,
+                Top = 54,
                 Width = 90,
                 DialogResult = DialogResult.OK,
             };
             form.Controls.Add(new Label { Text = "Worker URL", Left = 12, Top = 8, Width = 200 });
             form.Controls.Add(server);
-            form.Controls.Add(new Label { Text = "Worker token", Left = 12, Top = 52, Width = 200 });
-            form.Controls.Add(token);
             form.Controls.Add(save);
             if (form.ShowDialog() != DialogResult.OK) return;
             Uri uri;
@@ -194,7 +193,7 @@ internal static class Companion
             using (var key = Registry.CurrentUser.CreateSubKey(KeyPath))
             {
                 key.SetValue("Server", uri.GetLeftPart(UriPartial.Authority));
-                if (token.Text.Length >= 32) key.SetValue("Token", token.Text);
+                key.DeleteValue("Token", false);
             }
         }
     }
@@ -221,7 +220,9 @@ internal static class Companion
     private static string JobUrl(string job)
     {
         string[] parts = job.Split('/');
-        if (parts.Length != 2) throw new ArgumentException("ActiveJob must be task/job");
+        int taskId, jobId;
+        if (parts.Length != 2 || !Int32.TryParse(parts[0], out taskId) || !Int32.TryParse(parts[1], out jobId) || taskId <= 0 || jobId <= 0)
+            throw new ArgumentException("ActiveJob must be positive task/job IDs");
         return "https://app.cvat.ai/tasks/" + parts[0] + "/jobs/" + parts[1];
     }
 

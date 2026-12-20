@@ -10,6 +10,7 @@ import os
 import sys
 
 import httpx
+from sentinel.core.deployment_policy import DataEgressPolicy
 
 PROVIDERS = {
     "sarvam": ("SARVAM_API_KEY", "https://api.sarvam.ai/text-to-speech"),
@@ -39,22 +40,28 @@ def synthesize(provider: str, text: str, client: httpx.Client) -> bytes:
     return response.content
 
 
-def route(text: str, order=("sarvam", "fish", "elevenlabs"), client=None) -> tuple[str, bytes]:
-    """Try providers in ``order``; return (provider, audio) or raise the last error."""
-    client = client or httpx.Client(timeout=30)
-    tried, last_error = [], None
-    for provider in order:
-        key_env, _ = PROVIDERS[provider]
-        if not os.environ.get(key_env):
-            continue  # no key: skip, do not count as a failure
-        tried.append(provider)
-        try:
-            return provider, synthesize(provider, text, client)
-        except (httpx.HTTPError, RuntimeError) as exc:
-            last_error = exc
-            print(f"{provider} failed ({type(exc).__name__}: {exc}); trying next", file=sys.stderr)
-    if last_error is None:
+def route(text: str, order=("sarvam", "fish", "elevenlabs"), client=None, *, egress_policy=None) -> tuple[str, bytes]:
+    """Explicitly authorized development-only provider routing; never ambient proxy routing."""
+    configured = [provider for provider in order if os.environ.get(PROVIDERS[provider][0])]
+    if not configured:
         raise RuntimeError("no provider configured: set at least one API key in .env")
+    policy = egress_policy or DataEgressPolicy.from_env()
+    if not policy.allows_external("text", text.encode("utf-8")):
+        raise RuntimeError("cloud text not approved for this payload and deployment")
+    own_client = client is None
+    client = client or httpx.Client(timeout=30, trust_env=False, follow_redirects=False)
+    tried, last_error = [], None
+    try:
+        for provider in configured:
+            tried.append(provider)
+            try:
+                return provider, synthesize(provider, text, client)
+            except (httpx.HTTPError, RuntimeError) as exc:
+                last_error = exc
+                print(f"{provider} failed ({type(exc).__name__}); trying next", file=sys.stderr)
+    finally:
+        if own_client:
+            client.close()
     raise RuntimeError(f"all providers failed after trying {tried}") from last_error
 
 

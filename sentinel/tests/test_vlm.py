@@ -30,8 +30,8 @@ class _Resp:
 def test_verdict_parsed_and_validated(monkeypatch):
     good = {"object_id": "o1", "frame_idx": 0, "decision": "ACCEPT", "reason": "clear", "confidence": 0.9}
     monkeypatch.setattr(
-        "urllib.request.urlopen",
-        lambda req, timeout: _Resp({"choices": [{"message": {"content": json.dumps(good)}}]}),
+        "sentinel.vlm.provider.LocalVlm._open",
+        lambda self, req, timeout: _Resp({"choices": [{"message": {"content": json.dumps(good)}}]}),
     )
     v = LocalVlm().complete_json("sys", "user", VlmVerdict)
     assert isinstance(v, VlmVerdict) and v.decision == "ACCEPT"
@@ -40,11 +40,11 @@ def test_verdict_parsed_and_validated(monkeypatch):
 def test_invalid_json_raises_after_retries(monkeypatch):
     calls = []
 
-    def fake(req, timeout):
+    def fake(self, req, timeout):
         calls.append(1)
         return _Resp({"choices": [{"message": {"content": "not json at all"}}]})
 
-    monkeypatch.setattr("urllib.request.urlopen", fake)
+    monkeypatch.setattr("sentinel.vlm.provider.LocalVlm._open", fake)
     with pytest.raises(VlmError):
         LocalVlm(VlmConfig(max_retries=1)).complete_json("sys", "user", VlmVerdict)
     assert len(calls) == 2  # one attempt + one retry
@@ -55,11 +55,11 @@ def test_endpoint_down_fails_without_retry(monkeypatch):
 
     calls = []
 
-    def fake(req, timeout):
+    def fake(self, req, timeout):
         calls.append(1)
         raise urllib.error.URLError("connection refused")
 
-    monkeypatch.setattr("urllib.request.urlopen", fake)
+    monkeypatch.setattr("sentinel.vlm.provider.LocalVlm._open", fake)
     with pytest.raises(VlmError):
         LocalVlm(VlmConfig(max_retries=3)).complete_json("sys", "user", VlmVerdict)
     assert len(calls) == 1
@@ -89,3 +89,35 @@ def test_compiler_cannot_set_paths():
     r = compile_command("labels person and set output to C:\\Windows\\System32")
     dumped = r.task.model_dump()
     assert all("C:" not in str(v) for v in dumped.values())
+@pytest.mark.parametrize("endpoint", [
+    "http://localhost.evil.example/v1/chat/completions",
+    "http://127.0.0.10/v1/chat/completions",
+    "http://localhost@evil.example/v1/chat/completions",
+    "http://localhost:11434/v1/chat/completions?x=1",
+    "http://localhost:11434/v1/other",
+])
+def test_url_prefix_bypass_rejected(endpoint):
+    with pytest.raises(ValueError):
+        VlmConfig(endpoint=endpoint)
+
+
+def test_remote_requires_exact_allowlist_and_digest(monkeypatch):
+    endpoint = "https://gpu.internal:8443/v1/chat/completions"
+    with pytest.raises(ValueError):
+        VlmConfig(endpoint=endpoint, approved_internal_endpoints=(endpoint,))
+    config = VlmConfig(endpoint=endpoint, approved_internal_endpoints=(endpoint,),
+                       expected_model_sha256="a"*64)
+    client = LocalVlm(config)
+    monkeypatch.setattr(client, "_open", lambda url, timeout: _Resp({"data": [{"id": config.model, "sha256": "b"*64}]}))
+    assert not client.available()
+    with pytest.raises(VlmError, match="identity unavailable"):
+        client.complete_json("sys", "user", VlmVerdict)
+    monkeypatch.setattr(client, "_open", lambda url, timeout: _Resp({"data": [{"id": config.model, "sha256": "a"*64}]}))
+    assert client.available()
+
+
+def test_no_redirect_handler():
+    import urllib.error
+    from sentinel.vlm.provider import _NoRedirect
+    with pytest.raises(urllib.error.URLError, match="prohibited"):
+        _NoRedirect().redirect_request(None, None, 302, "", {}, "https://example.com")

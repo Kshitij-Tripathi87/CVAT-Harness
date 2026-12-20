@@ -1,4 +1,6 @@
 import io
+from hashlib import sha256
+from sentinel.core.deployment_policy import DataEgressPolicy
 import wave
 
 import httpx
@@ -52,7 +54,7 @@ def test_voice_endpoint_requires_auth_and_explicit_cloud_selection():
     provider = Mock()
     provider.transcribe.return_value = {"transcript": "track the cube", "translated_to_english": True}
     runner = Mock()
-    client = TestClient(app({}, registry, "x" * 32, runner, Mock(), provider))
+    client = TestClient(app({}, registry, "x" * 32, runner, Mock(), provider, egress_policy=DataEgressPolicy("development_cloud", (("audio", sha256(audio()).hexdigest()),))))
     headers = {"Authorization": "Bearer " + "x" * 32, "X-Speech-Provider": "sarvam",
                "X-Speech-Language": "hi-IN"}
     assert client.post("/speech", content=audio()).status_code == 403
@@ -71,7 +73,7 @@ def test_translated_voice_requires_review_before_preview_dispatch():
     worker.job.key = "2845121/4840523"
     runner = Mock()
     runner.submit.return_value = ("run-id", True)
-    client = TestClient(app({"2845121/4840523": worker}, registry, "x" * 32, runner, Mock(), service))
+    client = TestClient(app({"2845121/4840523": worker}, registry, "x" * 32, runner, Mock(), service, egress_policy=DataEgressPolicy("development_cloud", (("audio", sha256(audio()).hexdigest()),))))
     headers = {"Authorization": "Bearer " + "x" * 32, "X-Speech-Provider": "sarvam",
                "X-Speech-Language": "auto"}
     transcript = client.post("/speech", headers=headers, content=audio()).json()["transcript"]
@@ -84,3 +86,13 @@ def test_translated_voice_requires_review_before_preview_dispatch():
     assert client.post("/run", headers=headers, json=data).status_code == 200
     runner.submit.assert_called_once()
     assert worker.step.call_args.args[-1] == "track the cube"
+
+def test_production_cloud_audio_denied_even_with_provider():
+    registry = JobRegistry([InspectionJob(2845121, 4840523, "cube", "track the cube", 0, 16, ".")])
+    provider = Mock()
+    client = TestClient(app({}, registry, "x"*32, Mock(), Mock(), provider,
+                            egress_policy=DataEgressPolicy()))
+    response = client.post("/speech", headers={"Authorization": "Bearer " + "x"*32,
+                           "X-Speech-Provider": "sarvam"}, content=audio())
+    assert response.status_code == 403
+    provider.transcribe.assert_not_called()

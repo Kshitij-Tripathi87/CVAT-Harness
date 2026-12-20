@@ -1,0 +1,6 @@
+# Input to an approved dependency-lock build; not a release lock.
+-r requirements.txt
+opencv-python-headless
+scipy
+PyYAML
+boto3

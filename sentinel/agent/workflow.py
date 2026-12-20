@@ -176,10 +176,9 @@ def annotate_units(snapshot: ContextSnapshot, frames: list, run_frames, spec,
     return UnitResult("frames", "review_ready", proposals=len(proposals))
 
 
-def apply_and_verify(service, approved: list[dict], before_state: dict,
-                     current_revision: str) -> tuple[str, dict]:
+def apply_and_verify(service, review_id: str) -> tuple[str, dict]:
     """Write through the P5 path and classify the outcome from its receipt."""
-    result = service.commit(approved, before_state, current_revision=current_revision)
+    result = service.commit(review_id)
     if result.reconciled:
         return "verified", {"written": result.written, "reason": result.reason}
     if ("unreconciled" in result.reason or "unknown" in result.reason

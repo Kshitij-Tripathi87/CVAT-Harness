@@ -1,9 +1,9 @@
 name: Harness verification
 on:
   push:
-    branches: ["main", "phase-*/**", "feat/sentinel-harness"]
+    branches: ["main", "phase-*/**", "feat/sentinel-harness", "audit/**"]
   pull_request:
-    branches: [main, "phase-0/foundation", "phase-1/shadow-slice"]
+    branches: [main, "feat/sentinel-harness", "phase-0/foundation", "phase-1/shadow-slice"]
     types: [opened, reopened, ready_for_review, synchronize]
   workflow_dispatch:
 permissions:
@@ -40,7 +40,9 @@ jobs:
       - run: python -m pip install --only-binary=":all:" -r deploy/test-requirements.txt -r deploy/model-requirements.txt -r sentinel/requirements.txt
       - run: python -m pip check
       - run: ruff check .
-      - run: python -m pytest sentinel/tests tests/test_sam3_backend.py tests/test_sam3_tools.py tests/test_stage_worker.py tests/test_agent_catalog.py tests/test_aws_runtime.py tests/test_postgres_stage_store.py tests/test_geometry_tools.py tests/test_optical_flow.py tests/test_flow_tools.py tests/test_worker_entrypoint.py tests/test_vision_stages.py -q
+      - run: python -m pytest sentinel/tests tests inspection/cube/tests spikes/test_thermal_display_copy.py -q
+      - run: python -m json.tool inspection/cube/extension/manifest.json > /dev/null
+      - run: node --check inspection/cube/extension/background.js && node --check inspection/cube/extension/panel.js
       - run: python -m unittest discover -v
       - run: python -m eval.baseline tests/synthetic.json
       - run: python -m harness tests/sequence.json

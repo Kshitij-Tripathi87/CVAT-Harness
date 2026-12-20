@@ -30,6 +30,7 @@ from inspection.cube.cube_runs import CubeRuns
 from inspection.cube.agent_planner import (configured_planner, PlannerError, PUBLIC_JOB,
                                             validate_choice, MESSAGES, HINDI)
 from inspection.cube.voice import SarvamSpeech, SpeechProviderError, validate_audio
+from sentinel.core.deployment_policy import DataEgressPolicy
 
 ROOT = Path(__file__).resolve().parent
 
@@ -210,7 +211,8 @@ class Worker:
             raise ValueError("cannot encode source frame")
         return self.step(index, buf.tobytes(), seed, self.job.command)
 
-def app(workers, registry, token, runner, ledger, cloud_speech=None, planner=None):
+def app(workers, registry, token, runner, ledger, cloud_speech=None, planner=None, *, egress_policy=None):
+    egress = egress_policy or DataEgressPolicy.from_env()
     operators = json.loads(os.environ.get("HARNESS_OPERATOR_TOKENS", "{}"))
     if not isinstance(operators, dict) or any(
         not user or not isinstance(secret, str) or len(secret) < 32 or not secret.isascii()
@@ -301,6 +303,8 @@ def app(workers, registry, token, runner, ledger, cloud_speech=None, planner=Non
                 return canonical
             if (canonical["frame_start"], canonical["frame_end"], canonical["command"]) != (0, 15, "track the cube"):
                 raise ValueError("Cloud planner requires the original public cube fixture")
+            if not egress.allows_external("text", data["command"].encode("utf-8")):
+                raise HTTPException(403, "Cloud text not approved for this deployment and payload")
             choice = await run_in_threadpool(planner, data["command"])
             intent = validate_choice(choice)["intent"]
             if intent != "track_preview":
@@ -376,6 +380,8 @@ def app(workers, registry, token, runner, ledger, cloud_speech=None, planner=Non
             if np.sqrt(np.mean(samples**2)) < 32:
                 raise ValueError()
             if x_speech_provider == "sarvam":
+                if not egress.allows_external("audio", bytes(raw)):
+                    raise HTTPException(403, "Cloud audio not approved for this deployment and payload")
                 if cloud_speech is None:
                     raise HTTPException(503, "Cloud speech is not configured")
                 return await run_in_threadpool(cloud_speech.transcribe, bytes(raw), x_speech_language)

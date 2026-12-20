@@ -2,11 +2,17 @@ name: Build Windows inspection companion
 on:
   workflow_dispatch:
   push:
-    branches: [feat/sentinel-harness]
+    branches: [feat/sentinel-harness, "audit/**", "phase-0/**"]
     paths:
       - 'inspection/cube/windows/**'
       - 'inspection/cube/extension/**'
       - '.github/workflows/inspection-windows.yml'
+  pull_request:
+    branches: [feat/sentinel-harness]
+    paths:
+      - "inspection/cube/windows/**"
+      - "inspection/cube/extension/**"
+      - ".github/workflows/inspection-windows.yml"
 permissions:
   contents: read
 jobs:

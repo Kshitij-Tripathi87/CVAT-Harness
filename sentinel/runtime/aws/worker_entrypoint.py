@@ -14,6 +14,7 @@ import signal
 import threading
 from typing import Mapping
 
+from sentinel.core.deployment_policy import DataEgressPolicy
 from sentinel.runtime.contracts import WorkerProfile
 from sentinel.runtime.aws.postgres_stage_store import PostgresStageStore
 from sentinel.runtime.aws.s3_artifacts import S3ArtifactStore
@@ -24,6 +25,7 @@ from sentinel.runtime.vision_stages import (
     register_sam3_video_stage,
 )
 from sentinel.runtime.worker import StageWorker
+from sentinel.runtime.supervisor import hard_deadline, require_supervisor
 from sentinel.vision.sam3_backend import (
     Sam3Backend,
     Sam3BackendConfig,
@@ -86,6 +88,8 @@ class AwsWorkerSettings:
         window = int(env.get("PVH_SAM3_MAX_FRAMES_PER_WINDOW", "64"))
         if not 1 <= window <= 512:
             raise ValueError("SAM3 frame window must be between 1 and 512")
+        if int(env.get("PVH_WORKER_MAX_CONCURRENCY", "1")) != 1:
+            raise ValueError("worker processes are single-stage; scale by process count")
         return cls(
             worker_id=required("PVH_WORKER_ID"),
             capabilities=caps,
@@ -226,8 +230,12 @@ def main() -> None:
         level=os.environ.get("PVH_LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    settings = AwsWorkerSettings.from_env()
-    worker, consumer = build_worker(settings)
+    require_supervisor()
+    if DataEgressPolicy.from_env().profile != "development_cloud":
+        raise RuntimeError("AWS worker is allowed only in authorized cloud development")
+    with hard_deadline(120):
+        settings = AwsWorkerSettings.from_env()
+        worker, consumer = build_worker(settings)
     stop = threading.Event()
 
     def request_stop(_signum, _frame):

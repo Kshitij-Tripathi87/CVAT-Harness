@@ -9,6 +9,7 @@ import signal
 import threading
 from typing import Mapping
 
+from sentinel.core.deployment_policy import DataEgressPolicy
 from sentinel.runtime.contracts import WorkerProfile
 from sentinel.runtime.local.artifacts import LocalArtifactStore
 from sentinel.runtime.local.sqlite_stage_store import SQLiteStageStore
@@ -19,6 +20,7 @@ from sentinel.runtime.vision_stages import (
     register_sam3_video_stage,
 )
 from sentinel.runtime.worker import StageWorker
+from sentinel.runtime.supervisor import hard_deadline, require_supervisor
 from sentinel.vision.sam3_backend import Sam3Backend, Sam3BackendConfig, Sam3CheckpointPin
 
 
@@ -63,6 +65,8 @@ class LocalWorkerSettings:
         window = int(env.get("PVH_SAM3_MAX_FRAMES_PER_WINDOW", "64"))
         if not 1 <= window <= 512:
             raise ValueError("SAM3 frame window must be between 1 and 512")
+        if int(env.get("PVH_WORKER_MAX_CONCURRENCY", "1")) != 1:
+            raise ValueError("worker processes are single-stage; scale by process count")
         return cls(
             worker_id=env.get("PVH_WORKER_ID", "local-worker").strip(),
             state_dir=Path(env.get("PVH_LOCAL_STATE_DIR", "~/.local/share/cvat-harness")).expanduser(),
@@ -154,8 +158,12 @@ def main() -> None:
         level=os.environ.get("PVH_LOG_LEVEL", "INFO").upper(),
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    settings = LocalWorkerSettings.from_env()
-    worker, poller = build_local_worker(settings)
+    require_supervisor()
+    with hard_deadline(120):
+        settings = LocalWorkerSettings.from_env()
+        if DataEgressPolicy.from_env().profile == "disconnected_desktop" and "gpu" in settings.capabilities:
+            raise RuntimeError("advanced inference disabled in disconnected desktop mode")
+        worker, poller = build_local_worker(settings)
     stop = threading.Event()
 
     def request_stop(_signum, _frame):
