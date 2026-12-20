@@ -61,7 +61,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -m pip install -r deploy/model-requirements.txt
+      - run: python -m pip install -r deploy/model-requirements.txt -r sentinel/requirements.txt
       - run: python -m pip check
       - run: python -m harness.sample --output runs/full
       - run: python -m spikes.verify_masks runs/full/annotations.xml
@@ -111,7 +111,7 @@ jobs:
           docker compose exec -T -e DJANGO_SUPERUSER_PASSWORD cvat-server \
             python3 /home/django/manage.py createsuperuser --noinput \
             --username "$CVAT_TEST_USER" --email harness-ci@example.invalid
-          python -m spikes.live_sample --new-disposable-project --frames 12
+          python -m spikes.live_sample --new-disposable-project --frames 12 --dual-review-ci
           python -m spikes.live_sample --new-disposable-project --frames 300
           APP_VERSION="$VERSION" python -u -m spikes.ci_parts
       - if: failure()

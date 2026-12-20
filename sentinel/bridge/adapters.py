@@ -66,8 +66,7 @@ class _BaseAdapter:
             raise ValueError("Community CVAT cannot serve an organization-scoped task")
 
     def preflight(self) -> CapabilityReport:
-        about = self.client.server_api.get_about() if hasattr(self.client, "server_api") else None
-        version = getattr(about, "version", "unknown")
+        version = self.client.get_server_version() if hasattr(self.client, "get_server_version") else "unknown"
         return CapabilityReport(self.edition, str(version), writable=False, **self._caps)
 
     def require(self, capability: str) -> None:

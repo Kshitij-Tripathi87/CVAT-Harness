@@ -34,7 +34,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $root = 'inspection/cube'
-          foreach ($path in @('windows/Companion.cs','windows/companion.wxs','extension/manifest.json','extension/background.js','extension/panel.js')) {
+          foreach ($path in @('windows/Companion.cs','windows/ReviewDialog.cs','windows/companion.wxs','extension/manifest.json','extension/background.js','extension/panel.js')) {
             $target = Join-Path $root $path
             New-Item -Force -ItemType Directory (Split-Path $target) | Out-Null
             $blob = gh api "repos/$env:GITHUB_REPOSITORY/contents/${root}/${path}?ref=$env:GITHUB_SHA" | ConvertFrom-Json
@@ -43,8 +43,19 @@ jobs:
           }
       - name: Compile tray and package per-user installer
         run: |
-          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Companion.cs
+          & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll "/reference:$env:WINDIR/Microsoft.NET/assembly/GAC_MSIL/System.Speech/v4.0_4.0.0.0__31bf3856ad364e35/System.Speech.dll" Companion.cs ReviewDialog.cs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $review = New-Object System.Diagnostics.Process
+          $review.StartInfo.FileName = (Resolve-Path ./Companion.exe).Path
+          $review.StartInfo.Arguments = '--review'
+          $review.StartInfo.UseShellExecute = $false
+          $review.StartInfo.RedirectStandardInput = $true
+          $review.StartInfo.RedirectStandardOutput = $true
+          [void]$review.Start()
+          $review.StandardInput.WriteLine('{"challenge":"123456","expires":1,"details":"expired review"}')
+          $review.StandardInput.Close()
+          if (!$review.WaitForExit(10000)) { $review.Kill(); throw "Expired review did not close" }
+          if ($review.ExitCode -ne 2 -or $review.StandardOutput.ReadToEnd()) { throw "Expired review emitted approval" }
           New-Item -ItemType Directory -Force Output | Out-Null
           & "$env:WIX/bin/candle.exe" -nologo companion.wxs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

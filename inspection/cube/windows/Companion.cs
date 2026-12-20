@@ -17,78 +17,20 @@ using Microsoft.Win32;
 internal static class Companion
 {
     private const string KeyPath = @"Software\CVATHarness\Inspection";
-    private const int HotkeyToggle = 1;
-    private const int HotkeyTalk = 2;
-    private const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_NOREPEAT = 0x4000;
-    private const int WM_HOTKEY = 0x0312;
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
-
-    [DllImport("user32.dll")]
-    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
-
-    [DllImport("user32.dll")]
-    private static extern short GetAsyncKeyState(int vKey);
-
-    private sealed class HotkeyWindow : NativeWindow, IDisposable
-    {
-        private readonly System.Windows.Forms.Timer _held = new System.Windows.Forms.Timer { Interval = 50 };
-        private bool _talking;
-        public event Action Toggle;
-        public event Action TalkStart;
-        public event Action TalkStop;
-
-        public HotkeyWindow()
-        {
-            CreateHandle(new CreateParams());
-            RegisterHotKey(Handle, HotkeyToggle, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.J);
-            RegisterHotKey(Handle, HotkeyTalk, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.K);
-            // WM_HOTKEY only arrives on keydown, so release is observed by polling.
-            _held.Tick += (s, e) =>
-            {
-                if (_talking && (GetAsyncKeyState((int)Keys.K) & 0x8000) == 0)
-                {
-                    _talking = false;
-                    _held.Stop();
-                    if (TalkStop != null) TalkStop();
-                }
-            };
-        }
-
-        protected override void WndProc(ref Message m)
-        {
-            if (m.Msg == WM_HOTKEY)
-            {
-                int id = m.WParam.ToInt32();
-                if (id == HotkeyToggle && Toggle != null) Toggle();
-                if (id == HotkeyTalk && !_talking)
-                {
-                    _talking = true;
-                    _held.Start();
-                    if (TalkStart != null) TalkStart();
-                }
-            }
-            base.WndProc(ref m);
-        }
-
-        public void Dispose()
-        {
-            _held.Dispose();
-            UnregisterHotKey(Handle, HotkeyToggle);
-            UnregisterHotKey(Handle, HotkeyTalk);
-            DestroyHandle();
-        }
-    }
-
     private sealed class Settings
     {
         public string Server { get; set; }
     }
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--review")
+        {
+            try { Environment.ExitCode = ReviewDialog.Run(); }
+            catch (Exception) { Environment.ExitCode = 2; }
+            return;
+        }
         bool first;
         using (var instance = new Mutex(true, @"Local\CVATHarnessInspectionTray", out first))
         {
@@ -100,7 +42,6 @@ internal static class Companion
             Application.EnableVisualStyles();
             using (var menu = new ContextMenuStrip())
             using (var icon = new NotifyIcon())
-            using (var hotkeys = new HotkeyWindow())
             {
                 var settings = LoadSettings();
                 var server = new ToolStripMenuItem("Server: " + (settings.Server ?? "not configured"));
@@ -111,22 +52,10 @@ internal static class Companion
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("Open inspection job", null, (s, e) => OpenJob());
                 menu.Items.Add("Show HUD in active CVAT tab", null, (s, e) => ShowHudHint());
-                menu.Items.Add("Push to talk (Ctrl+Alt+K)");
+                menu.Items.Add("Push to talk in the open job HUD (Ctrl+Alt+K)").Enabled = false;
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add(status);
                 menu.Items.Add("Exit", null, (s, e) => Application.ExitThread());
-
-                hotkeys.Toggle += ShowHudHint;
-                hotkeys.TalkStart += () =>
-                {
-                    status.Text = "Listening…";
-                    icon.Text = "CVAT Harness · listening";
-                };
-                hotkeys.TalkStop += () =>
-                {
-                    status.Text = "Ready";
-                    icon.Text = "CVAT Harness inspection";
-                };
 
                 icon.Icon = SystemIcons.Application;
                 icon.Text = "CVAT Harness inspection";

@@ -67,3 +67,28 @@ Do not proceed to Phase 1 or enable production annotation writes until all appli
 
 ## First remote CI attempt
 Commit `9ef42a0b484fdbc165bd19b04184063a25d5af3795c1e112b00e2968c8d8a014`: run 50601453828 CPU/PostgreSQL passed (502 tests, 47 subtests, one warning, no skips); Windows packaging/install/tray/uninstall run 50601453871 passed. The CVAT sandbox started and smoke passed, but first disposable project creation returned HTTP 500 before annotation dispatch. Logs show the CVAT server became available only seconds before that request. Added a bounded, explicit OPA bundle-activation readiness check on the sandbox network, masked the ephemeral harness token and added filtered authorization-service diagnostics. The startup race is a hypothesis until the rerun passes; the live create/rollback tests are unchanged and remain required.
+
+## Windows review and isolated CVAT qualification
+
+The installed Companion.exe accepts a private review document over stdin when launched with
+`--review`. The operator inspects the persisted operation, task, revision and every shape.
+Pressing Speak opens the local English speech recognizer. Say “confirm” followed by the six
+digits individually. A separate Confirm button completes the interaction. Cancellation,
+expiry, missing recognizer, closed dialog or a mismatched result prevents dispatch.
+The invoking desktop process must already own an authenticated MutationService session.
+The desktop account, installed companion and its approved build digest are trusted components.
+The native dialog is separate from the browser's inspection overlay. In the browser, focus
+the job HUD to use Ctrl+Alt+K. The tray no longer reserves that shortcut system-wide.
+
+On a Windows workstation with the companion installed, set CVAT_HARNESS_COMPANION_SHA256
+from the administrator's approved build manifest. For a disposable single-writer **loopback
+development CVAT** with the existing sample prerequisites and fixture credentials, run
+`python -m spikes.live_sample --new-disposable-project --frames 12 --desktop-review`.
+This existing integration tool also performs its scripted synthetic mask round trip before
+the native rectangle review. Reserve it exclusively for a throwaway sandbox.
+
+Cloud CI uses `--dual-review-ci`, which drives the same mutation service using scripted
+input in a newly created private task. It checks incomplete approval, independent create and
+undo readback, and preservation of a subsequent edit. The single-writer adapter lives only
+in the integration fixture. A shared enterprise server needs its own verified atomic revision
+contract. Physical microphone and production workstation qualification require available hardware.
