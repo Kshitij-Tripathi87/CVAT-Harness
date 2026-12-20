@@ -64,3 +64,6 @@ python -m spikes.verify_masks runs/phase0-final/annotations.xml
 | P0-12 | Default CVAT write capability denied pending evidence. | Exact enterprise target, authorized disposable tasks, real capability matrix; shared writes remain off. |
 
 Do not proceed to Phase 1 or enable production annotation writes until all applicable release gates are evidenced and approved. No cloud resources, model downloads, customer data, CVAT mutation or deployment occurred during this remediation.
+
+## First remote CI attempt
+Commit `9ef42a0b484fdbc165bd19b04184063a25d5af3795c1e112b00e2968c8d8a014`: run 50601453828 CPU/PostgreSQL passed (502 tests, 47 subtests, one warning, no skips); Windows packaging/install/tray/uninstall run 50601453871 passed. The CVAT sandbox started and smoke passed, but first disposable project creation returned HTTP 500 before annotation dispatch. Logs show the CVAT server became available only seconds before that request. Added a bounded, explicit OPA bundle-activation readiness check on the sandbox network, masked the ephemeral harness token and added filtered authorization-service diagnostics. The startup race is a hypothesis until the rerun passes; the live create/rollback tests are unchanged and remain required.

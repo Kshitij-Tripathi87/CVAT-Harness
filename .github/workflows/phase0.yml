@@ -68,13 +68,37 @@ jobs:
       - run: python deploy/bootstrap.py
       - name: Provision an ephemeral CI-only harness identity
         run: |
-          printf 'HARNESS_TOKENS=local:%s\n' "$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          token="$(openssl rand -hex 32)"
+          echo "::add-mask::$token"
+          printf 'HARNESS_TOKENS=local:%s\n' "$token" >> "$GITHUB_ENV"
       - run: docker compose config --quiet
       - run: docker compose up --build --detach
       - run: |
           test "$(docker compose port local 8080)" = "127.0.0.1:8080"
           test "$(docker compose port local 8000)" = "127.0.0.1:8000"
       - run: python -m spikes.smoke
+      - name: Wait for CVAT authorization policy activation
+        timeout-minutes: 3
+        run: |
+          docker compose exec -T cvat-server python3 - <<'PYTHON'
+          import time
+          from urllib.error import URLError
+          from urllib.request import ProxyHandler, build_opener
+
+          opener = build_opener(ProxyHandler({}))
+          deadline = time.monotonic() + 150
+          while time.monotonic() < deadline:
+              try:
+                  with opener.open("http://opa:8181/health?bundles", timeout=4) as response:
+                      if response.status == 200:
+                          print("CVAT authorization policy bundle activated", flush=True)
+                          break
+              except (URLError, OSError):
+                  pass
+              time.sleep(2)
+          else:
+              raise SystemExit("CVAT authorization policy bundle did not activate")
+          PYTHON
       - name: Verify a new isolated CVAT project and targeted rollback
         timeout-minutes: 8
         run: |
@@ -93,8 +117,8 @@ jobs:
       - if: failure()
         name: Report failed service state without dumping configuration
         run: |
-          docker compose logs --no-color --tail=120 cvat-server cvat-worker local | \
-            grep -E '(^[^|]+[|] (Error:|.*(FATAL|exited:|spawned:|entered RUNNING|connect.*failed|was not found)))' | \
+          docker compose logs --no-color --tail=120 cvat-server cvat-worker local opa | \
+            grep -E '(^[^|]+[|] (Error:|.*(FATAL|exited:|spawned:|entered RUNNING|connect.*failed|was not found|Traceback|Exception:|[A-Za-z]+Error:)))' | \
             grep -viE 'password|token|secret|authorization' || true
       - if: always()
         run: docker compose ps --all
