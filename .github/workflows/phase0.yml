@@ -114,6 +114,23 @@ jobs:
           python -m spikes.live_sample --new-disposable-project --frames 12 --dual-review-ci
           python -m spikes.live_sample --new-disposable-project --frames 300
           APP_VERSION="$VERSION" python -u -m spikes.ci_parts
+      - name: Two annotators race a reviewed undo on one live CVAT job
+        timeout-minutes: 4
+        run: |
+          set -eu
+          export REVIEW_CI_PASSWORD="$(openssl rand -hex 32)"
+          export EDITOR_CI_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$REVIEW_CI_PASSWORD"
+          echo "::add-mask::$EDITOR_CI_PASSWORD"
+          docker compose exec -T -e REVIEW_CI_PASSWORD -e EDITOR_CI_PASSWORD cvat-server python3 /home/django/manage.py shell -c '
+          import os
+          from django.contrib.auth import get_user_model
+          from django.contrib.auth.models import Group
+          for name in ("review", "editor"):
+              user = get_user_model().objects.create_user(username=name + "_ci", password=os.environ[name.upper() + "_CI_PASSWORD"])
+              user.groups.add(Group.objects.get(name="user"))
+          '
+          python -m spikes.shared_job_ci
       - if: failure()
         name: Report failed service state without dumping configuration
         run: |

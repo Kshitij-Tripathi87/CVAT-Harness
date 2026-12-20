@@ -18,6 +18,10 @@ class CapabilityUnavailable(RuntimeError):
     """Raised instead of silently degrading when the edition lacks a feature."""
 
 
+class RevisionConflict(RuntimeError):
+    """A conditional backend positively rejected the mutation before applying it."""
+
+
 @dataclass(frozen=True)
 class CapabilityReport:
     edition: str

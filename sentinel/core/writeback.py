@@ -10,6 +10,7 @@ from dataclasses import dataclass
 import math
 import json
 
+from sentinel.bridge.adapters import RevisionConflict
 from sentinel.core.confirmation import MutationJournal, Principal, ReviewError
 from sentinel.core.ledger import Ledger
 from sentinel.core.schemas import digest
@@ -217,6 +218,8 @@ class MutationService:
                     reason = "readback indicates unrelated annotations changed"
                 else:
                     state, reason = "completed", ""
+        except RevisionConflict:
+            state, reason = "conflict", "conditional write rejected; reconcile first"
         except Exception as exc:
             reason = f"write or readback outcome unknown: {type(exc).__name__}"
         try:
@@ -278,6 +281,8 @@ class MutationService:
                 state, reason = "conflict", "undo changed unrelated annotations"
             else:
                 state, reason = "completed", ""
+        except RevisionConflict:
+            state, reason = "conflict", "conditional undo rejected; reconcile first"
         except Exception as exc:
             state, reason = "uncertain", f"undo outcome unknown: {type(exc).__name__}"
         try:
