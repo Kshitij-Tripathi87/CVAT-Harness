@@ -89,7 +89,9 @@ def qualify(a, b, directory):
     project = a.projects.create({"name": marker, "labels": [{"name": "part"}]})
     task = a.tasks.create_from_data(spec={"name": marker, "project_id": project.id}, resources=[str(image)])
     job, = task.get_jobs()
-    job.update({"assignee": editor.id})
+    with make_client(HOST, credentials=("setup_ci", os.environ.pop("SETUP_CI_PASSWORD"))) as setup:
+        setup.jobs.retrieve(job.id).update({"assignee": editor.id})
+    assert a.jobs.retrieve(job.id).assignee.id == editor.id
     assert b.jobs.retrieve(job.id).task_id == task.id
     target = CvatTarget(edition="community", server_url=HOST, task_id=task.id, project_id=project.id)
     path = f"/api/jobs/{job.id}/annotations"
