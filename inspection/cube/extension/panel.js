@@ -17,18 +17,24 @@
   if(existing){existing.hidden=false;return}
 
   const host=document.createElement("aside");
-  host.id="cube-inspection";host.style.cssText="position:fixed;right:12px;top:52px;width:min(348px,94vw);z-index:2147483647";
+  // Centered by default; the annotator can drag it anywhere and the spot is remembered.
+  host.id="cube-inspection";
+  const savedPos=JSON.parse(sessionStorage.getItem("harness.hud.pos."+jobKey)||"null");
+  host.style.cssText="position:fixed;width:min(348px,94vw);z-index:2147483647;"+
+    (savedPos?`left:${savedPos.left}px;top:${savedPos.top}px`
+             :"left:50%;top:50%;transform:translate(-50%,-50%)");
   document.body.append(host);
   const root=host.attachShadow({mode:"closed"});
   root.innerHTML=`<style>
-    :host{color-scheme:dark}section{background:#17212a;color:#eff3f5;padding:12px;border:1px solid #506371;border-radius:9px;font:13px system-ui;max-height:80vh;overflow:auto}
+    :host{color-scheme:dark}section{background:#17212a;color:#eff3f5;padding:12px;border:1px solid #506371;border-radius:9px;font:13px system-ui;max-height:80vh;overflow:auto;box-shadow:0 0 18px 2px #39ebaf55,0 8px 28px #0006}
     header,.actions{display:flex;align-items:center;justify-content:space-between;gap:6px}
+    header{cursor:move;user-select:none}
     canvas{width:100%;display:block;touch-action:none;cursor:crosshair}input,button{font:inherit}
     button,input,select{border:1px solid #5b6f7b;border-radius:4px;background:#24323e;color:inherit;padding:5px}
     button:disabled{opacity:.55}label{display:block;margin:6px 0}#cmd{width:62%}progress{width:100%}
     [role=status]{min-height:1.3em;margin:6px 0 0}
   </style><section>
-  <header><b id="title">Inspection</b><button id="close" title="Hide (Ctrl+Alt+J)">Hide</button></header>
+  <header title="Drag to move"><b id="title">Inspection</b><button id="close" title="Hide (Ctrl+Alt+J)">Hide</button></header>
   <p id="hint">Checking this job…</p>
   <canvas width="640" height="480"></canvas>
   <label>Command <input id="cmd" placeholder="speak or type the command"></label>
@@ -123,6 +129,32 @@
   }
   const timer=setInterval(()=>{if(location.pathname!==path)close();else syncOverlay()},150);
   el("#close").onclick=toggle;
+  // Drag the header to move the HUD; clamp to the viewport and remember the spot.
+  (()=>{
+    const header=root.querySelector("header");
+    let grab=null;
+    header.addEventListener("pointerdown",e=>{
+      if(e.button!==0||e.target.closest("button"))return;
+      const r=host.getBoundingClientRect();
+      grab={dx:e.clientX-r.left,dy:e.clientY-r.top};
+      host.style.transform="none";host.style.left=r.left+"px";host.style.top=r.top+"px";
+      header.setPointerCapture(e.pointerId);
+    },{signal:controller.signal});
+    header.addEventListener("pointermove",e=>{
+      if(!grab)return;
+      const w=host.offsetWidth, h=host.offsetHeight;
+      const left=Math.min(Math.max(0,e.clientX-grab.dx),Math.max(0,innerWidth-w));
+      const top=Math.min(Math.max(0,e.clientY-grab.dy),Math.max(0,innerHeight-h));
+      host.style.left=left+"px";host.style.top=top+"px";
+    },{signal:controller.signal});
+    header.addEventListener("pointerup",e=>{
+      if(!grab)return;
+      grab=null;
+      sessionStorage.setItem("harness.hud.pos."+jobKey,JSON.stringify(
+        {left:parseFloat(host.style.left),top:parseFloat(host.style.top)}));
+      header.releasePointerCapture(e.pointerId);
+    },{signal:controller.signal});
+  })();
 
   // -- the job comes from the worker's allowlist --------------------------
   async function initJob(){
