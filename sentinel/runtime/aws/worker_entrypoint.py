@@ -12,7 +12,6 @@ import os
 from pathlib import Path
 import signal
 import threading
-import time
 from typing import Mapping
 
 from sentinel.runtime.contracts import WorkerProfile
