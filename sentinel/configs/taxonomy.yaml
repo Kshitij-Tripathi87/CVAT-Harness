@@ -1,0 +1,13 @@
+# Unified class map. Source labels map into these IDs; anything unmapped is dropped, never guessed.
+schema_version: taxonomy.v1
+classes:
+  person: {aliases: [pedestrian, human, people]}
+  vehicle_wheeled: {aliases: [car, truck, bus, van]}
+  vehicle_tracked: {aliases: [tank, bulldozer, tracked_vehicle]}
+  aircraft: {aliases: [plane, airplane, helicopter]}
+  uav: {aliases: [drone, quadcopter]}
+  vessel: {aliases: [boat, ship]}
+  equipment_static: {aliases: [container, generator, antenna]}
+# Never suggest these as objects; they are scene context or artifacts.
+exclusions: [shadow, reflection, plume, snowbank, glare]
+min_label_px: 6  # objects smaller than this diagonal are review-only

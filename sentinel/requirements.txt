@@ -1,0 +1,10 @@
+# Runtime (all verified present on the reference Windows device)
+pydantic>=2.7
+PyYAML>=6
+numpy>=1.26
+opencv-python-headless>=4.9
+Pillow>=10
+# Test
+pytest>=8
+# Optional, installed later with explicit approval:
+# cvat-sdk, torch, onnxruntime, PySide6, faster-whisper, silero-vad

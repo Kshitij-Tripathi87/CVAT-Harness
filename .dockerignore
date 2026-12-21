@@ -19,3 +19,16 @@ deploy/*
 !deploy/model-requirements.txt
 !deploy/cvat-requirements.txt
 !deploy/parts.sha256
+# Approved worker build inputs (never raw datasets, models or secrets).
+!sentinel/
+!sentinel/**/*.py
+!sentinel/**/*.sql
+!sentinel/**/*.yaml
+!deploy/worker-common-requirements.txt
+!deploy/worker-cpu.Dockerfile
+!deploy/worker-gpu.Dockerfile
+!release/
+!release/*.lock
+!release/*.whl
+!release/wheelhouse/
+!release/wheelhouse/*.whl

@@ -1,0 +1,1 @@
+"""Deterministic synthetic scene generation for the four scenario packs."""

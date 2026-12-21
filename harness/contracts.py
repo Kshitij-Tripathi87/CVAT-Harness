@@ -15,6 +15,7 @@ class Contract(BaseModel):
 
 class Profile(Contract):
     schema_version: Literal["profile.v1"]
+    user_id: Name = "anonymous"
     organization: Name
     project: Name
     ontology_revision: Name

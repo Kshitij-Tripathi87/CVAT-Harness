@@ -61,7 +61,7 @@ services:
     security_opt: ["no-new-privileges:true"]
     environment:
       PLANNER_PASSWORD: ${PLANNER_PASSWORD:?Run python3 deploy/bootstrap.py}
-      HARNESS_TOKEN: ${HARNESS_TOKEN:?Run python3 deploy/bootstrap.py}
+      HARNESS_TOKENS: ${HARNESS_TOKENS:?Provision one token per user in .env}
       PROFILE_PATH: ${PROFILE_PATH:-profiles/synthetic.example.json}
     volumes:
       - ${DATA_ROOT:-./data}:/data:ro

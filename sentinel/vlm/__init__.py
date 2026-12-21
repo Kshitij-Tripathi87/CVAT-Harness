@@ -1,0 +1,1 @@
+"""Local VLM director: instruction compiler and critic. Never writes CVAT."""

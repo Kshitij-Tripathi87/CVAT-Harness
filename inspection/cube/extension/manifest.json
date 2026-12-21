@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "CVAT Harness · tabletop inspection",
+  "version": "1.3.0",
+  "permissions": [
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8913/*"
+  ],
+  "action": {
+    "default_title": "Launch Harness in this CVAT job"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}

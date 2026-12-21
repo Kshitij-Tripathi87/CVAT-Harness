@@ -19,12 +19,12 @@ Source inventory streams files in 1 MiB chunks. Limits are 100,000 frames, 256 M
 
 ## HTTP contract
 
-Use the local endpoint on port 8000. Send the generated HARNESS_TOKEN as an Authorization bearer token to POST /v1/runs and GET /v1/runs/{id}. POST accepts JSON in the form of tests/sequence.json and requires an Idempotency-Key with 1–80 ASCII letters, digits, underscores or hyphens. The server owns the project scope. Use a new key when the request, profile, code or version changes. The single developer token grants access to one configured project. Rotate it before changing scope.
+Use the local endpoint on port 8000. The first run of `python deploy/bootstrap.py` creates a private `.env` (mode 0600) with a random `local:<token>` entry in `HARNESS_TOKENS`; each checkout gets a different token. For additional people, add one unique `user:token` pair per person, comma-separated, with tokens of at least 32 characters. Send each person's token as an Authorization bearer token to POST /v1/runs and GET /v1/runs/{id}. Do not share the local token or commit `.env`. The profile's user_id binds a deployment to one user and organization; any other authenticated user is refused with 403. POST accepts JSON in the form of tests/sequence.json and requires an Idempotency-Key with 1–80 ASCII letters, digits, underscores or hyphens. The server owns the project scope. Use a new key when the request, profile, code or version changes. Revoke a token by removing its entry.
 
 | Outcome | Action |
 |---|---|
 | 200 with status planned | Preserve the returned ID and input hash. No inference has occurred. |
-| 401 or 404 | Check local authorization and scope. |
+| 401 or 403 or 404 | Check the token, that it belongs to the profile's user, and the project scope. |
 | 409 | Inspect input changes. Do not retry a different request under the same key. |
 | 422 | Check the schema, mode and modality. Unknown fields are rejected. |
 | 503 or transport failure | Check database health and credentials, then replay the exact request and key. |

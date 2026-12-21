@@ -1,0 +1,1 @@
+"""CVAT integration: capability-checked adapters over the supported SDK/API."""
