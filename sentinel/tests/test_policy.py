@@ -6,10 +6,9 @@ from sentinel.core.policy import Budgets, CommitGate, Envelope, KillSwitch
 def test_commit_gate_requires_explicit_approval():
     gate = CommitGate()
     assert not gate.check("batch-1")
-    gate.approve("batch-1")
-    assert gate.check("batch-1")
-    with pytest.raises(ValueError):
-        gate.request("batch-1")
+    with pytest.raises(ValueError, match="dual confirmation"):
+        gate.approve("batch-1")
+    assert not gate.check("batch-1")
 
 
 def test_local_ceiling_is_level_1():
@@ -21,7 +20,7 @@ def test_local_ceiling_is_level_1():
 
 def test_scoped_auto_needs_grant_and_task():
     env = Envelope(max_level=2, grant_id="g1", task_ids=frozenset({3}), allowed_labels=frozenset({"person"}), max_objects=5)
-    assert env.allows(2, 3, "person", 4)
+    assert not env.allows(2, 3, "person", 4)
     assert not env.allows(2, 3, "person", 5)   # object budget
     assert not env.allows(2, 4, "person", 0)   # task outside scope
     assert not env.allows(2, 3, "vessel", 0)   # label outside scope

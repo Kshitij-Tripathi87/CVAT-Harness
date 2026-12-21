@@ -1,5 +1,5 @@
 // Service worker: injects the HUD and relays its requests to the loopback worker.
-const CVAT_JOB = /^https:\/\/app\.cvat\.ai\/tasks\/\d+\/jobs\/\d+/;
+const CVAT_JOB = /^https:\/\/app\.cvat\.ai\/tasks\/\d+\/jobs\/\d+(?:\/?)(?:[?#].*)?$/;
 const WORKER = "http://127.0.0.1:8913";
 
 // Registered as a browser action so activeTab is granted by the user's gesture.
@@ -57,7 +57,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   let body;
   if (speech) body = Uint8Array.from(atob(msg.wav), c => c.charCodeAt(0));
   if (["submit", "selection", "command"].includes(msg.type)) body = JSON.stringify(msg.spec);
-  fetch("http://127.0.0.1:8913/" + routes[msg.type], {
+  fetch(WORKER + "/" + routes[msg.type], {
     method: ["status", "jobs"].includes(msg.type) ? "GET" : "POST", redirect: "error",
     headers: {"Content-Type": speech ? "audio/wav" : "application/json", Authorization: "Bearer " + msg.token,
       ...(speech ? {"X-Speech-Provider": msg.provider || "local", "X-Speech-Language": msg.language || "auto"} : {})},

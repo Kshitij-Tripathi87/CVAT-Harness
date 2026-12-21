@@ -33,6 +33,12 @@ with tempfile.TemporaryDirectory() as tmp:
     gate = Path(tmp) / "continue"
     wrapper = """import os, runpy, time
 from inspection.cube import cube_runs, agent_planner, voice
+from sentinel.core.deployment_policy import DataEgressPolicy
+class FixtureEgress:
+    profile = "development_cloud"
+    def allows_external(self, kind, payload):
+        return kind == "audio" or (kind == "text" and payload in (b"track it", b"cube ko end tak follow karo"))
+DataEgressPolicy.from_env = classmethod(lambda cls, env=None: FixtureEgress())
 class FixtureSpeech:
     def __init__(self,*args): pass
     def transcribe(self,audio,language): return {"transcript":"cube ko end tak follow karo","translated_to_english":False}

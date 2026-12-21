@@ -16,11 +16,11 @@ from sentinel.agent.workflow import (
     describe_frame,
     partial_approval,
 )
-from sentinel.bridge.adapters import adapter_for
 from sentinel.core.ledger import Ledger
 from sentinel.core.schemas import ContextSnapshot, CvatTarget
 from sentinel.core.writeback import MutationService
-from sentinel.tests.fakes import FakeClient, FakeTask
+from sentinel.tests.fakes import ConditionalFakeAdapter, FakeTask
+from sentinel.tests.test_writeback import ACTOR, approve
 
 
 def snapshot(**kw):
@@ -97,11 +97,11 @@ def test_no_frames_needs_clarification():
 @pytest.fixture()
 def cvat(tmp_path):
     task = FakeTask()
-    adapter = adapter_for(FakeClient(task), CvatTarget(edition="community",
+    adapter = ConditionalFakeAdapter(task, CvatTarget(edition="community",
                                                       server_url="http://127.0.0.1:8080",
                                                       project_id=2, task_id=3))
     ledger = Ledger(tmp_path / "l.db")
-    yield adapter, ledger, MutationService(adapter, ledger, "s1"), task
+    yield adapter, ledger, MutationService(adapter, ledger, "s1", principal=ACTOR), task
     ledger.close()
 
 
@@ -112,44 +112,41 @@ def item(oid="o1"):
 # -- verify: the outcome comes from the readback ----------------------------
 def test_apply_and_verify_verified(cvat):
     _, ledger, svc, task = cvat
-    ledger.stage("s1", item())
-    svc.approve("o1", base_revision="rev-1")
-    outcome, receipt = apply_and_verify(svc, [item()], {}, "rev-1")
+    review = approve(svc, ledger, [item()])
+    outcome, receipt = apply_and_verify(svc, review.review_id)
     assert outcome == "verified" and receipt["written"] == 1 and task.shapes
 
 
 def test_apply_and_verify_lost_response_needs_reconciliation(cvat):
     _, ledger, svc, _ = cvat
-    ledger.stage("s1", item())
-    svc.approve("o1", base_revision="rev-1")
+    review = approve(svc, ledger, [item()])
     svc.adapter.write_shapes = lambda shapes: (_ for _ in ()).throw(TimeoutError("reset"))
-    outcome, receipt = apply_and_verify(svc, [item()], {}, "rev-1")
+    outcome, receipt = apply_and_verify(svc, review.review_id)
     assert outcome == "reconciliation" and "unknown" in receipt["reason"]
     # and a retry is held
-    again, reason = apply_and_verify(svc, [item()], {}, "rev-1")
+    again, reason = apply_and_verify(svc, review.review_id)
     assert again == "reconciliation" and "reconcile first" in reason["reason"]
 
 
 def test_apply_and_verify_stale_revision_is_failure_without_write(cvat):
     _, ledger, svc, task = cvat
-    ledger.stage("s1", item())
-    svc.approve("o1", base_revision="rev-1")
-    outcome, reason = apply_and_verify(svc, [item()], {}, "rev-2")
+    review = approve(svc, ledger, [item()])
+    task.shapes.append({"id": 99, "label_id": 1, "points": [0,0,1,1]})
+    outcome, reason = apply_and_verify(svc, review.review_id)
     assert outcome == "failed" and "stale revision" in reason["reason"]
-    assert task.shapes == []
+    assert len(task.shapes) == 1 and task.shapes[0]["id"] == 99
 
 
 def test_apply_and_verify_wrong_geometry_is_reconciliation(cvat):
     _, ledger, svc, task = cvat
-    ledger.stage("s1", item())
-    svc.approve("o1", base_revision="rev-1")
+    review = approve(svc, ledger, [item()])
 
     def shifted(shapes):
         task.update_annotations({"shapes": [{**s, "points": [p + 2 for p in s["points"]]} for s in shapes]})
         return [s["id"] for s in task.shapes]
 
     svc.adapter.write_shapes = shifted
-    outcome, _ = apply_and_verify(svc, [item()], {}, "rev-1")
+    outcome, _ = apply_and_verify(svc, review.review_id)
     assert outcome == "reconciliation"
 
 

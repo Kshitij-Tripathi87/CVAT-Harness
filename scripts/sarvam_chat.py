@@ -3,7 +3,7 @@
 import os
 import sys
 
-from sarvamai import SarvamAI
+from sentinel.core.deployment_policy import DataEgressPolicy
 
 
 def main() -> int:
@@ -11,9 +11,14 @@ def main() -> int:
     if not key:
         print("SARVAM_API_KEY is not set (paste it into .env, never into code)", file=sys.stderr)
         return 2
+    text = "Reply with one short sentence: what is CVAT?"
+    if not DataEgressPolicy.from_env().allows_external("text", text.encode()):
+        print("Cloud demo payload is not approved", file=sys.stderr)
+        return 2
+    from sarvamai import SarvamAI
     client = SarvamAI(api_subscription_key=key)
     reply = client.chat.completions(
-        messages=[{"role": "user", "content": "Reply with one short sentence: what is CVAT?"}],
+        messages=[{"role": "user", "content": text}],
         model="sarvam-105b-conversations",
     )
     print(reply.choices[0].message.content)

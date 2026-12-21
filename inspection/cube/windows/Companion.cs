@@ -10,120 +10,52 @@ using Microsoft.Win32;
 //
 // The desktop is the interaction surface, not the intelligence: it stores the
 // connection settings, opens the active CVAT job, and shows the agent's state.
-// Models, the agent loop and every CVAT write live on the server. The worker
-// token is saved per user in the registry and is never displayed or logged.
+// Models and the agent loop live on the server. The tray stores no worker
+// token; the read-only HUD accepts a transient session token.
 //
 // Compiled with the .NET Framework compiler, so it stays within C# 5.
 internal static class Companion
 {
     private const string KeyPath = @"Software\CVATHarness\Inspection";
-    private const int HotkeyToggle = 1;
-    private const int HotkeyTalk = 2;
-    private const uint MOD_ALT = 0x1, MOD_CONTROL = 0x2, MOD_NOREPEAT = 0x4000;
-    private const int WM_HOTKEY = 0x0312;
-
-    [DllImport("user32.dll", SetLastError = true)]
-    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
-
-    [DllImport("user32.dll")]
-    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
-
-    [DllImport("user32.dll")]
-    private static extern short GetAsyncKeyState(int vKey);
-
-    private sealed class HotkeyWindow : NativeWindow, IDisposable
-    {
-        private readonly System.Windows.Forms.Timer _held = new System.Windows.Forms.Timer { Interval = 50 };
-        private bool _talking;
-        public event Action Toggle;
-        public event Action TalkStart;
-        public event Action TalkStop;
-
-        public HotkeyWindow()
-        {
-            CreateHandle(new CreateParams());
-            RegisterHotKey(Handle, HotkeyToggle, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.J);
-            RegisterHotKey(Handle, HotkeyTalk, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, (uint)Keys.K);
-            // WM_HOTKEY only arrives on keydown, so release is observed by polling.
-            _held.Tick += (s, e) =>
-            {
-                if (_talking && (GetAsyncKeyState((int)Keys.K) & 0x8000) == 0)
-                {
-                    _talking = false;
-                    _held.Stop();
-                    if (TalkStop != null) TalkStop();
-                }
-            };
-        }
-
-        protected override void WndProc(ref Message m)
-        {
-            if (m.Msg == WM_HOTKEY)
-            {
-                int id = m.WParam.ToInt32();
-                if (id == HotkeyToggle && Toggle != null) Toggle();
-                if (id == HotkeyTalk && !_talking)
-                {
-                    _talking = true;
-                    _held.Start();
-                    if (TalkStart != null) TalkStart();
-                }
-            }
-            base.WndProc(ref m);
-        }
-
-        public void Dispose()
-        {
-            _held.Dispose();
-            UnregisterHotKey(Handle, HotkeyToggle);
-            UnregisterHotKey(Handle, HotkeyTalk);
-            DestroyHandle();
-        }
-    }
-
     private sealed class Settings
     {
         public string Server { get; set; }
-        public string Token { get; set; }
     }
 
     [STAThread]
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--review")
+        {
+            try { Environment.ExitCode = ReviewDialog.Run(); }
+            catch (Exception) { Environment.ExitCode = 2; }
+            return;
+        }
         bool first;
         using (var instance = new Mutex(true, @"Local\CVATHarnessInspectionTray", out first))
         {
             if (!first) return;
+            using (var key = Registry.CurrentUser.OpenSubKey(KeyPath, true))
+            {
+                if (key != null) key.DeleteValue("Token", false);
+            }
             Application.EnableVisualStyles();
             using (var menu = new ContextMenuStrip())
             using (var icon = new NotifyIcon())
-            using (var hotkeys = new HotkeyWindow())
             {
                 var settings = LoadSettings();
                 var server = new ToolStripMenuItem("Server: " + (settings.Server ?? "not configured"));
                 server.Enabled = false;
                 var status = new ToolStripMenuItem("Ready") { Enabled = false };
                 menu.Items.Add(server);
-                menu.Items.Add("Configure server and token…", null, (s, e) => ShowSettings());
+                menu.Items.Add("Configure server…", null, (s, e) => ShowSettings());
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add("Open inspection job", null, (s, e) => OpenJob());
                 menu.Items.Add("Show HUD in active CVAT tab", null, (s, e) => ShowHudHint());
-                menu.Items.Add("Push to talk (Ctrl+Alt+K)");
+                menu.Items.Add("Push to talk in the open job HUD (Ctrl+Alt+K)").Enabled = false;
                 menu.Items.Add(new ToolStripSeparator());
                 menu.Items.Add(status);
                 menu.Items.Add("Exit", null, (s, e) => Application.ExitThread());
-
-                hotkeys.Toggle += ShowHudHint;
-                hotkeys.TalkStart += () =>
-                {
-                    status.Text = "Listening…";
-                    icon.Text = "CVAT Harness · listening";
-                };
-                hotkeys.TalkStop += () =>
-                {
-                    status.Text = "Ready";
-                    icon.Text = "CVAT Harness inspection";
-                };
 
                 icon.Icon = SystemIcons.Application;
                 icon.Text = "CVAT Harness inspection";
@@ -143,7 +75,6 @@ internal static class Companion
             return new Settings
             {
                 Server = key == null ? null : key.GetValue("Server") as string,
-                Token = key == null ? null : key.GetValue("Token") as string,
             };
         }
     }
@@ -167,19 +98,16 @@ internal static class Companion
                 Width = 380,
                 Text = settings.Server ?? "http://127.0.0.1:8913",
             };
-            var token = new TextBox { Left = 12, Top = 68, Width = 380, UseSystemPasswordChar = true };
             var save = new Button
             {
                 Text = "Save",
                 Left = 300,
-                Top = 100,
+                Top = 54,
                 Width = 90,
                 DialogResult = DialogResult.OK,
             };
             form.Controls.Add(new Label { Text = "Worker URL", Left = 12, Top = 8, Width = 200 });
             form.Controls.Add(server);
-            form.Controls.Add(new Label { Text = "Worker token", Left = 12, Top = 52, Width = 200 });
-            form.Controls.Add(token);
             form.Controls.Add(save);
             if (form.ShowDialog() != DialogResult.OK) return;
             Uri uri;
@@ -194,7 +122,7 @@ internal static class Companion
             using (var key = Registry.CurrentUser.CreateSubKey(KeyPath))
             {
                 key.SetValue("Server", uri.GetLeftPart(UriPartial.Authority));
-                if (token.Text.Length >= 32) key.SetValue("Token", token.Text);
+                key.DeleteValue("Token", false);
             }
         }
     }
@@ -221,7 +149,9 @@ internal static class Companion
     private static string JobUrl(string job)
     {
         string[] parts = job.Split('/');
-        if (parts.Length != 2) throw new ArgumentException("ActiveJob must be task/job");
+        int taskId, jobId;
+        if (parts.Length != 2 || !Int32.TryParse(parts[0], out taskId) || !Int32.TryParse(parts[1], out jobId) || taskId <= 0 || jobId <= 0)
+            throw new ArgumentException("ActiveJob must be positive task/job IDs");
         return "https://app.cvat.ai/tasks/" + parts[0] + "/jobs/" + parts[1];
     }
 

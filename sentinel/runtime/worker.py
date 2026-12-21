@@ -8,6 +8,8 @@ from threading import Event, Lock, Thread
 import time
 from typing import Any, Callable, Mapping
 
+from sentinel.runtime.supervisor import hard_deadline
+
 from sentinel.runtime.contracts import (
     ArtifactStore,
     LeaseLost,
@@ -54,8 +56,7 @@ class StageWorker:
     Worker handlers must be idempotent and stage outputs must contain artifact
     references rather than raw image/mask arrays. Non-idempotent CVAT mutation is
     handled by a separate commit service and cannot be registered here.
-    stage_timeout_seconds is checked after handler return; a process/container
-    supervisor is still required for a hard kill of a hung native model call.
+    stage_timeout_seconds also arms the external launcher watchdog when supervised.
     """
 
     def __init__(
@@ -161,7 +162,8 @@ class StageWorker:
         thread.start()
         started = time.monotonic()
         try:
-            output = handler(StageContext(lease=lease, artifacts=self.artifacts, heartbeat=heartbeat_once))
+            with hard_deadline(self.profile.stage_timeout_seconds):
+                output = handler(StageContext(lease=lease, artifacts=self.artifacts, heartbeat=heartbeat_once))
             if not isinstance(output, Mapping):
                 raise TypeError("stage handler must return a JSON-compatible mapping")
             if time.monotonic() - started > self.profile.stage_timeout_seconds:

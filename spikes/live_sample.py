@@ -16,7 +16,7 @@ from harness.sample import LABELS, run, scene
 from spikes.roundtrip import roundtrip
 
 
-def exercise(client, directory, count):
+def exercise(client, directory, count, *, dual_review=False, desktop=False):
     from cvat_sdk import models
 
     if str(client.get_server_version()) != "2.42.0":
@@ -111,6 +111,10 @@ def exercise(client, directory, count):
         lambda shapes: patch("delete", shapes),
     )
 
+    if dual_review or desktop:
+        from spikes.live_review import exercise_review
+        result["dual_review"] = exercise_review(client, task, project, marker, directory, desktop=desktop)
+
     result.update(
         scope=target.model_dump(),
         frames_verified=count,
@@ -135,8 +139,10 @@ if __name__ == "__main__":
     parser.add_argument(
         "--frames", type=int, default=12, choices=range(1, 301), metavar="1..300"
     )
+    parser.add_argument("--dual-review-ci", action="store_true", help="scripted inputs in isolated CI sandbox")
+    parser.add_argument("--desktop-review", action="store_true", help="invoke the installed Windows review dialog")
     args = parser.parse_args()
     directory = Path("runs") / ("live-" + secrets.token_hex(8))
     credentials = (os.environ["CVAT_TEST_USER"], os.environ["CVAT_TEST_PASSWORD"])
     with make_client("http://127.0.0.1:8080", credentials=credentials) as client:
-        print(json.dumps(exercise(client, directory, args.frames)))
+        print(json.dumps(exercise(client, directory, args.frames, dual_review=args.dual_review_ci, desktop=args.desktop_review)))

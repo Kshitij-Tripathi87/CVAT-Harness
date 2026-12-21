@@ -1,9 +1,9 @@
 name: Harness verification
 on:
   push:
-    branches: ["main", "phase-*/**", "feat/sentinel-harness"]
+    branches: ["main", "phase-*/**", "feat/sentinel-harness", "audit/**"]
   pull_request:
-    branches: [main, "phase-0/foundation", "phase-1/shadow-slice"]
+    branches: [main, "feat/sentinel-harness", "phase-0/foundation", "phase-1/shadow-slice"]
     types: [opened, reopened, ready_for_review, synchronize]
   workflow_dispatch:
 permissions:
@@ -40,7 +40,9 @@ jobs:
       - run: python -m pip install --only-binary=":all:" -r deploy/test-requirements.txt -r deploy/model-requirements.txt -r sentinel/requirements.txt
       - run: python -m pip check
       - run: ruff check .
-      - run: python -m pytest sentinel/tests tests/test_sam3_backend.py tests/test_sam3_tools.py tests/test_stage_worker.py tests/test_agent_catalog.py tests/test_aws_runtime.py tests/test_postgres_stage_store.py tests/test_geometry_tools.py tests/test_optical_flow.py tests/test_flow_tools.py tests/test_worker_entrypoint.py tests/test_vision_stages.py -q
+      - run: python -m pytest sentinel/tests tests inspection/cube/tests spikes/test_thermal_display_copy.py -q
+      - run: python -m json.tool inspection/cube/extension/manifest.json > /dev/null
+      - run: node --check inspection/cube/extension/background.js && node --check inspection/cube/extension/panel.js
       - run: python -m unittest discover -v
       - run: python -m eval.baseline tests/synthetic.json
       - run: python -m harness tests/sequence.json
@@ -59,20 +61,64 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - run: python -m pip install -r deploy/model-requirements.txt
+      - run: python -m pip install -r deploy/model-requirements.txt -r sentinel/requirements.txt
       - run: python -m pip check
       - run: python -m harness.sample --output runs/full
       - run: python -m spikes.verify_masks runs/full/annotations.xml
       - run: python deploy/bootstrap.py
       - name: Provision an ephemeral CI-only harness identity
         run: |
-          printf 'HARNESS_TOKENS=local:%s\n' "$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          token="$(openssl rand -hex 32)"
+          echo "::add-mask::$token"
+          printf 'HARNESS_TOKENS=local:%s\n' "$token" >> "$GITHUB_ENV"
       - run: docker compose config --quiet
       - run: docker compose up --build --detach
       - run: |
           test "$(docker compose port local 8080)" = "127.0.0.1:8080"
           test "$(docker compose port local 8000)" = "127.0.0.1:8000"
       - run: python -m spikes.smoke
+      - name: Wait for CVAT authorization policy activation
+        timeout-minutes: 3
+        run: |
+          docker compose exec -T cvat-server python3 - <<'PYTHON'
+          import time
+          from urllib.error import URLError
+          from urllib.request import ProxyHandler, build_opener
+
+          opener = build_opener(ProxyHandler({}))
+          deadline = time.monotonic() + 150
+          while time.monotonic() < deadline:
+              try:
+                  with opener.open("http://opa:8181/health?bundles", timeout=4) as response:
+                      if response.status == 200:
+                          print("CVAT authorization policy bundle activated", flush=True)
+                          break
+              except (URLError, OSError):
+                  pass
+              time.sleep(2)
+          else:
+              raise SystemExit("CVAT authorization policy bundle did not activate")
+          PYTHON
+      - name: Two annotators race a reviewed undo on one live CVAT job
+        timeout-minutes: 4
+        run: |
+          set -eu
+          export SETUP_CI_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$SETUP_CI_PASSWORD"
+          export REVIEW_CI_PASSWORD="$(openssl rand -hex 32)"
+          export EDITOR_CI_PASSWORD="$(openssl rand -hex 32)"
+          echo "::add-mask::$REVIEW_CI_PASSWORD"
+          echo "::add-mask::$EDITOR_CI_PASSWORD"
+          docker compose exec -T -e REVIEW_CI_PASSWORD -e EDITOR_CI_PASSWORD -e SETUP_CI_PASSWORD cvat-server python3 /home/django/manage.py shell -c '
+          import os
+          from django.contrib.auth import get_user_model
+          from django.contrib.auth.models import Group
+          get_user_model().objects.create_superuser("setup_ci", "setup-ci@example.invalid", os.environ["SETUP_CI_PASSWORD"])
+          for name in ("review", "editor"):
+              user = get_user_model().objects.create_user(username=name + "_ci", password=os.environ[name.upper() + "_CI_PASSWORD"])
+              user.groups.add(Group.objects.get(name="user"))
+          '
+          python -m spikes.shared_job_ci
       - name: Verify a new isolated CVAT project and targeted rollback
         timeout-minutes: 8
         run: |
@@ -85,14 +131,14 @@ jobs:
           docker compose exec -T -e DJANGO_SUPERUSER_PASSWORD cvat-server \
             python3 /home/django/manage.py createsuperuser --noinput \
             --username "$CVAT_TEST_USER" --email harness-ci@example.invalid
-          python -m spikes.live_sample --new-disposable-project --frames 12
+          python -m spikes.live_sample --new-disposable-project --frames 12 --dual-review-ci
           python -m spikes.live_sample --new-disposable-project --frames 300
           APP_VERSION="$VERSION" python -u -m spikes.ci_parts
       - if: failure()
         name: Report failed service state without dumping configuration
         run: |
-          docker compose logs --no-color --tail=120 cvat-server cvat-worker local | \
-            grep -E '(^[^|]+[|] (Error:|.*(FATAL|exited:|spawned:|entered RUNNING|connect.*failed|was not found)))' | \
+          docker compose logs --no-color --tail=120 cvat-server cvat-worker local opa | \
+            grep -E '(^[^|]+[|] (Error:|.*(FATAL|exited:|spawned:|entered RUNNING|connect.*failed|was not found|Traceback|Exception:|[A-Za-z]+Error:)))' | \
             grep -viE 'password|token|secret|authorization' || true
       - if: always()
         run: docker compose ps --all

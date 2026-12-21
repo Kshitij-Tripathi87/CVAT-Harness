@@ -75,3 +75,41 @@ class FakeTasksApi:
 class FakeClient:
     def __init__(self, task: FakeTask | None = None):
         self.tasks = FakeTasksApi(task or FakeTask())
+
+# Test-only atomic mutation adapter. Never imported by production code.
+from dataclasses import replace  # noqa: E402
+from threading import RLock  # noqa: E402
+
+from sentinel.bridge.adapters import CommunityAdapter  # noqa: E402
+from sentinel.core.schemas import digest  # noqa: E402
+
+
+class ConditionalFakeAdapter(CommunityAdapter):
+    def __init__(self, task, target):
+        super().__init__(FakeClient(task), target)
+        self._mutation_lock = RLock()
+
+    def preflight(self):
+        return replace(super().preflight(), writable=True)
+
+    def write_shapes(self, shapes):
+        if any(s["label_id"] not in self.task_labels() for s in shapes):
+            raise ValueError("shape references unknown label")
+        before = {s["id"] for s in self._task.shapes}
+        self._task.update_annotations({"shapes": shapes})
+        return [s["id"] for s in self._task.shapes if s["id"] not in before]
+
+    def delete_shapes(self, ids):
+        self._task.update_annotations({"shapes": [{"id": i, "deleted": True} for i in ids]})
+
+    def write_shapes_if_revision(self, shapes, revision):
+        with self._mutation_lock:
+            if digest(self.read_annotations()) != revision:
+                raise RuntimeError("conditional revision mismatch")
+            return self.write_shapes(shapes)
+
+    def delete_shapes_if_revision(self, ids, revision):
+        with self._mutation_lock:
+            if digest(self.read_annotations()) != revision:
+                raise RuntimeError("conditional revision mismatch")
+            return self.delete_shapes(ids)

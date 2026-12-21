@@ -1,8 +1,7 @@
 """Autonomy ladder, permission envelope and the commit gate.
 
-Local autonomy ceiling is Level 1: the agent may prepare changes, but a
-human must explicitly approve every commit (G1). Levels above 1 exist for
-the enterprise profile and require a recorded grant to unlock.
+The autonomy ceiling is Level 1 for every deployment: prepare only.
+The actual mutation authority lives exclusively in the durable dual-review journal.
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ class Envelope:
     task_ids: frozenset[int] = frozenset()
 
     def allows(self, level: int, task_id: int, label: str, objects_so_far: int) -> bool:
-        if level > self.max_level:
+        if level < 0 or level > min(self.max_level, 1):
             return False
         if level >= 2 and (task_id not in self.task_ids or self.grant_id is None):
             return False
@@ -37,7 +36,7 @@ class Envelope:
 
 @dataclass
 class CommitGate:
-    """G1: no write reaches CVAT without an explicit, human-issued approval."""
+    """Legacy scaffold; never grants mutation authority."""
 
     approved_batches: set[str] = field(default_factory=set)
 
@@ -46,10 +45,10 @@ class CommitGate:
             raise ValueError(f"batch {batch_id} already approved")
 
     def approve(self, batch_id: str) -> None:
-        self.approved_batches.add(batch_id)
+        raise ValueError("legacy approval disabled; use durable dual confirmation")
 
     def check(self, batch_id: str) -> bool:
-        return batch_id in self.approved_batches
+        return False
 
 
 @dataclass

@@ -18,6 +18,10 @@ class CapabilityUnavailable(RuntimeError):
     """Raised instead of silently degrading when the edition lacks a feature."""
 
 
+class RevisionConflict(RuntimeError):
+    """A conditional backend positively rejected the mutation before applying it."""
+
+
 @dataclass(frozen=True)
 class CapabilityReport:
     edition: str
@@ -37,8 +41,8 @@ class CvatAdapter(Protocol):
     def frame_count(self) -> int: ...
     def read_frame(self, index: int) -> bytes: ...
     def read_annotations(self) -> dict: ...
-    def write_shapes(self, shapes: list[dict]) -> list[int]: ...
-    def delete_shapes(self, shape_ids: list[int]) -> None: ...
+    def write_shapes_if_revision(self, shapes: list[dict], revision: str) -> list[int]: ...
+    def delete_shapes_if_revision(self, shape_ids: list[int], revision: str) -> None: ...
 
 
 class _BaseAdapter:
@@ -66,9 +70,8 @@ class _BaseAdapter:
             raise ValueError("Community CVAT cannot serve an organization-scoped task")
 
     def preflight(self) -> CapabilityReport:
-        about = self.client.server_api.get_about() if hasattr(self.client, "server_api") else None
-        version = getattr(about, "version", "unknown")
-        return CapabilityReport(self.edition, str(version), writable=True, **self._caps)
+        version = self.client.get_server_version() if hasattr(self.client, "get_server_version") else "unknown"
+        return CapabilityReport(self.edition, str(version), writable=False, **self._caps)
 
     def require(self, capability: str) -> None:
         if not self._caps.get(capability, False):
@@ -97,18 +100,16 @@ class _BaseAdapter:
         return self._task.get_annotations().to_dict()
 
     def write_shapes(self, shapes: list[dict]) -> list[int]:
-        if not shapes:
-            return []
-        labels = self.task_labels()
-        for shape in shapes:
-            if shape.get("label_id") not in labels:
-                raise ValueError("shape references unknown label")
-        response = self._task.update_annotations({"shapes": shapes})
-        return [s["id"] for s in response.get("shapes", []) if "id" in s]
+        raise CapabilityUnavailable("unguarded CVAT writes are disabled")
 
     def delete_shapes(self, shape_ids: list[int]) -> None:
-        if shape_ids:
-            self._task.update_annotations({"shapes": [{"id": i, "deleted": True} for i in shape_ids]})
+        raise CapabilityUnavailable("unguarded CVAT deletes are disabled")
+
+    def write_shapes_if_revision(self, shapes: list[dict], revision: str) -> list[int]:
+        raise CapabilityUnavailable("atomic revision-checked CVAT writes not qualified")
+
+    def delete_shapes_if_revision(self, shape_ids: list[int], revision: str) -> None:
+        raise CapabilityUnavailable("atomic revision-checked CVAT deletes not qualified")
 
 
 class CommunityAdapter(_BaseAdapter):

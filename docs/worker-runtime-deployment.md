@@ -22,7 +22,7 @@ Install the Harness runtime and worker dependencies from the approved local rele
 $env:PVH_WORKER_ID = "local-cpu"
 $env:PVH_LOCAL_STATE_DIR = "$env:LOCALAPPDATA\CVAT-Harness"
 $env:PVH_WORKER_CAPABILITIES = "cpu,geometry,vision.optical-flow"
-python -m sentinel.runtime.local.worker_entrypoint
+python -m sentinel.runtime.supervisor local
 ```
 
 The local launcher creates:
@@ -44,7 +44,7 @@ $env:PVH_SAM3_IMAGE_SHA256 = "<verified-64-hex-sha256>"
 $env:PVH_SAM3_SOURCE_REVISION = "<approved-40-hex-git-commit>"
 $env:PVH_SAM3_LICENCE_RECEIPT_ID = "<accepted-licence-receipt>"
 $env:PVH_SAM3_LICENCE_APPROVED = "true"
-python -m sentinel.runtime.local.worker_entrypoint
+python -m sentinel.runtime.supervisor local
 ```
 
 For SAM3.1 video, use a different worker process with `vision.sam3.video` and the video checkpoint variables `PVH_SAM3_VIDEO_CHECKPOINT` and `PVH_SAM3_VIDEO_SHA256`. Do not load image and video checkpoints in the same first-release process; separate workers make VRAM admission and resource measurements explicit. The runtime verifies the checkpoint digest and licence authorization before loading. It never downloads weights.
@@ -66,7 +66,7 @@ The same agent release IDs, stage names, payload schemas and output artifacts ar
 The AWS launcher is:
 
 ```bash
-python -m sentinel.runtime.aws.worker_entrypoint
+python -m sentinel.runtime.supervisor aws
 ```
 
 Required runtime environment (values should be delivered through ECS task secrets and task configuration, not baked into the image):
@@ -115,7 +115,7 @@ docker build -f deploy/worker-gpu.Dockerfile \
   -t <registry>/cvat-harness-worker-sam3:<release> .
 ```
 
-The worker Dockerfiles reject mutable base tags, missing lock files, missing SAM3 wheel hashes or missing SAM3 dependency locks. No model weights are stored in the OCI image. A trusted provisioning step places the checkpoint at the configured path and verifies its SHA-256 before worker start.
+The worker Dockerfiles fail the build for mutable base tags, missing lock files, missing SAM3 wheel hashes or missing SAM3 dependency locks. Prepare the approved wheelhouse and pre-load the pinned base images before a network-disabled build; this repository does not include licensed model weights, signed locks or the production release artifacts. No model weights are stored in the OCI image. A trusted provisioning step places the checkpoint at the configured path and verifies its SHA-256 before worker start.
 
 ## 5. Capability and resource admission
 
@@ -138,7 +138,7 @@ The worker profile only claims jobs whose required capabilities are a subset of 
 - Retries are explicit and bounded. Provider/model timeouts and transient GPU capacity can be retryable; malformed input, unsupported operation and authorization errors are terminal.
 - Stage outputs are canonical JSON with SHA-256; large arrays/images/masks are artifacts, not database blobs.
 - A video stage is bounded by `max_frames_per_window`. Its SAM object IDs are local to that predictor session and are not durable Harness track IDs.
-- The current StageWorker wall-time budget is checked after the handler returns. Production ECS/container task limits and health supervision are still required to hard-stop a hung native model call. Do not rely on a Python thread timeout to kill CUDA code.
+- The launcher arms an out-of-process watchdog during startup and stage execution; an expired deadline terminates the worker process. The durable lease then expires. Production orchestration must independently enforce restart/backoff and resource limits, and actual GPU hang/recovery must be qualified.
 - SQS standard queues deliver at least once. The DB stage row—not an SQS message or receive count—is the execution authority.
 
 ## 7. Security boundary

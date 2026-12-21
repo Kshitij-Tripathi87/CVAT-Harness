@@ -10,7 +10,7 @@ from sentinel.bridge.adapters import (
     adapter_for,
 )
 from sentinel.core.schemas import CvatTarget
-from sentinel.tests.fakes import FakeClient, FakeTask
+from sentinel.tests.fakes import ConditionalFakeAdapter, FakeClient, FakeTask
 
 
 def target(edition="community", organization_id=None):
@@ -71,7 +71,7 @@ def test_capability_parity_and_edition_extras():
 
 def test_read_and_write_roundtrip():
     task = FakeTask()
-    a = adapter_for(FakeClient(task), target())
+    a = ConditionalFakeAdapter(task, target())
     assert a.frame_count() == 4
     assert a.read_frame(0).startswith(b"\x89PNG")
     with pytest.raises(ValueError):
@@ -84,7 +84,7 @@ def test_read_and_write_roundtrip():
 
 
 def test_unknown_label_rejected():
-    a = adapter_for(FakeClient(), target())
+    a = ConditionalFakeAdapter(FakeTask(), target())
     with pytest.raises(ValueError):
         a.write_shapes([{"label_id": 99, "type": "rectangle", "points": [1, 1, 5, 5], "frame": 0}])
 
@@ -106,3 +106,14 @@ def test_cloud_connection_uses_configured_host_and_pat(monkeypatch):
     client = connect_cvat_client(target("online"), "test-pat")
     assert client is not None
     assert calls == [("https://app.cvat.ai", {"access_token": "test-pat"})]
+
+
+def test_real_adapter_never_advertises_or_executes_unguarded_writes():
+    a = adapter_for(FakeClient(), target())
+    assert not a.preflight().writable
+    with pytest.raises(CapabilityUnavailable):
+        a.write_shapes([])
+    with pytest.raises(CapabilityUnavailable):
+        a.delete_shapes([1])
+    with pytest.raises(CapabilityUnavailable):
+        a.write_shapes_if_revision([], "unqualified")

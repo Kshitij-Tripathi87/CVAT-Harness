@@ -5,13 +5,13 @@ import json
 import numpy as np
 import pytest
 
-from sentinel.bridge.adapters import adapter_for
 from sentinel.core.ledger import Ledger
 from sentinel.core.policy import CommitGate, Envelope, KillSwitch
 from sentinel.core.schemas import CvatTarget, Proposal, TaskSpec
 from sentinel.core.triage import should_trip_delta_breaker
 from sentinel.core.writeback import MutationService
-from sentinel.tests.fakes import FakeClient, FakeTask
+from sentinel.tests.fakes import ConditionalFakeAdapter, FakeTask
+from sentinel.tests.test_writeback import ACTOR, approve
 from sentinel.vision.geometry import validate_box
 from sentinel.vision.pipeline import run_frames
 
@@ -53,16 +53,15 @@ def test_g4_geometry_validator_blocks_bad_output():
 # G5/G6: lost write response blocks the session, no blind retry
 def test_g5_g6_lost_response_then_blocked(tmp_path):
     task = FakeTask()
-    adapter = adapter_for(FakeClient(task), TARGET)
+    adapter = ConditionalFakeAdapter(task, TARGET)
     ledger = Ledger(tmp_path / "l.db")
-    svc = MutationService(adapter, ledger, "s1")
+    svc = MutationService(adapter, ledger, "s1", principal=ACTOR)
     item = {"object_id": "o1", "frame_idx": 0, "label_id": 1, "bbox_xyxy": [1, 1, 5, 5]}
-    ledger.stage("s1", item)
-    svc.approve("o1", base_revision="rev-1")
+    review = approve(svc, ledger, [item])
     adapter.write_shapes = lambda shapes: (_ for _ in ()).throw(TimeoutError("reset"))
-    r1 = svc.commit([item], {})
+    r1 = svc.commit(review.review_id)
     assert not r1.reconciled
-    r2 = svc.commit([{"object_id": "o1", "frame_idx": 0, "label_id": 1, "bbox_xyxy": [1, 1, 5, 5]}], {})
+    r2 = svc.commit(review.review_id)
     assert not r2.reconciled and "reconcile first" in r2.reason
     ledger.close()
 

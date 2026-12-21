@@ -14,15 +14,5 @@
   },
   "background": {
     "service_worker": "background.js"
-  },
-        "https://app.cvat.ai/tasks/*/jobs/*"
-    {
-      "matches": [
-        "https://app.cvat.ai/tasks/2845121/jobs/4840523*"
-      ],
-      "js": [
-        "panel.js"
-      ]
-    }
-  ]
+  }
 }

@@ -21,7 +21,7 @@ function Sign-AndCheck([string]$File) {
 }
 Push-Location $PSScriptRoot
 try {
-    & $csc /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll Companion.cs
+    & $csc /nologo /target:winexe /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll "/reference:$env:WINDIR/Microsoft.NET/assembly/GAC_MSIL/System.Speech/v4.0_4.0.0.0__31bf3856ad364e35/System.Speech.dll" Companion.cs ReviewDialog.cs
     if ($LASTEXITCODE) { throw 'Tray compilation failed' }
     Sign-AndCheck '.\Companion.exe'
     # A fresh staging directory prevents an old artifact being reported on failure.
