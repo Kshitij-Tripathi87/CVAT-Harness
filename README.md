@@ -18,3 +18,5 @@ Enterprise attributes and workflow mappings are deliberately deferred until huma
 - [Phase 0 planning service](docs/phase-0.md)
 - [Phase 1 CPU sample](docs/phase-1.md)
 - [Phase 2 learned components](docs/learned-parts.md)
+
+[Run the local CPU worker and replay the PandaSet review](docs/local-cpu-review.md)

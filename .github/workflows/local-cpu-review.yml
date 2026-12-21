@@ -1,0 +1,37 @@
+name: Local CPU review
+on:
+  pull_request:
+    paths:
+      - 'sentinel/**'
+      - 'eval/pandaset_review.py'
+      - 'tests/test_*flow*.py'
+      - 'tests/test_local_cpu_review.py'
+      - 'deploy/local-cpu-requirements.txt'
+      - '.github/workflows/local-cpu-review.yml'
+  workflow_dispatch:
+jobs:
+  local:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --only-binary=:all: -r deploy/local-cpu-requirements.txt pytest
+      - run: python -m pip check
+      - run: python -m pytest -q tests/test_local_cpu_review.py tests/test_flow_tools.py tests/test_optical_flow.py tests/test_vision_stages.py tests/test_worker_supervisor.py tests/test_agent_catalog.py
+      - run: python -m sentinel.runtime.supervisor local
+        env:
+          PVH_LOCAL_STATE_DIR: ${{ runner.temp }}/worker-state
+          PVH_WORKER_ONCE: 'true'
