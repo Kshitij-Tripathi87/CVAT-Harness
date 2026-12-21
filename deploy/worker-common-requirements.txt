@@ -1,6 +1,9 @@
-# Input to an approved dependency-lock build; not a release lock.
--r requirements.txt
-opencv-python-headless
-scipy
-PyYAML
-boto3
+# Worker runtime dependency constraints.
+# The release pipeline must resolve these into a fully pinned, hash-locked artifact
+# for the final OCI image; this source constraint file is not itself the release lock.
+numpy>=1.26,<3
+opencv-python-headless>=4.10,<5
+Pillow>=10,<13
+pydantic>=2.8,<3
+boto3>=1.35,<2
+psycopg[binary]>=3.2,<4

@@ -84,3 +84,29 @@ def test_optical_flow_tool_rejects_wrong_active_frame_before_reading_media():
             context(frame=2),
         )
     assert called == []
+
+
+@pytest.mark.parametrize(("previous", "current", "reason"), [
+    ("visible", "fully_occluded", "fully_occluded"),
+    ("visible", "uncertain", "uncertain"),
+    ("visible", "outside", "outside"),
+    ("fully_occluded", "visible", "fresh_seed_required"),
+    ("outside", "visible", "fresh_seed_required"),
+])
+def test_visibility_break_abstains_before_media_access(previous, current, reason):
+    def unexpected(*args):
+        pytest.fail("visibility hold touched media")
+
+    registry = ToolRegistry()
+    register_optical_flow_tool(
+        registry, frame_loader=unexpected, mask_loader=unexpected, mask_writer=unexpected
+    )
+    output = registry.dispatch("track.optical_flow", {
+        "previous_frame_idx": 0, "current_frame_idx": 1, "mask_artifact_ref": "seed",
+        "previous_visibility": previous, "current_visibility": current,
+    }, context())
+    assert output.abstained and output.review_required
+    assert output.reason == reason
+    assert output.bbox_xyxy is None and output.propagated_mask_artifact_ref is None
+    assert output.forward_backward_error is None
+    assert not output.identity_verified and not output.exit_verified

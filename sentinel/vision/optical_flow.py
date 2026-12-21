@@ -8,9 +8,25 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import math
+from typing import Literal
 
 import cv2
 import numpy as np
+
+
+Visibility = Literal["unreviewed", "visible", "partially_occluded", "fully_occluded", "outside", "uncertain"]
+
+
+def visibility_hold(previous: Visibility, current: Visibility) -> str:
+    """A recorded visibility break suppresses pixel propagation, including re-entry."""
+    valid = ("unreviewed", "visible", "partially_occluded", "fully_occluded", "outside", "uncertain")
+    if previous not in valid or current not in valid:
+        raise ValueError("invalid frame visibility")
+    if current in ("fully_occluded", "outside", "uncertain"):
+        return current
+    if previous in ("fully_occluded", "outside", "uncertain"):
+        return "fresh_seed_required"
+    return ""
 
 
 @dataclass(frozen=True)

@@ -2,20 +2,22 @@
 from __future__ import annotations
 
 from hashlib import sha256
-from typing import Callable
+from typing import Callable, Literal
 
 import numpy as np
 from pydantic import Field
 
 from sentinel.agent.tools import Tool, ToolError, ToolInput, ToolOutput, ToolRegistry
 from sentinel.core.schemas import ContextSnapshot
-from sentinel.vision.optical_flow import propagate_mask
+from sentinel.vision.optical_flow import Visibility, propagate_mask, visibility_hold
 
 
 class OpticalFlowInput(ToolInput):
     previous_frame_idx: int = Field(ge=0)
     current_frame_idx: int = Field(ge=1)
     mask_artifact_ref: str = Field(min_length=1, max_length=512)
+    previous_visibility: Visibility = "unreviewed"
+    current_visibility: Visibility = "unreviewed"
     min_confidence: float = Field(default=0.55, ge=0.0, le=1.0)
     max_forward_backward_error: float = Field(default=2.5, gt=0.0, le=20.0)
     min_pixels: int = Field(default=8, ge=1, le=100_000)
@@ -29,7 +31,10 @@ class OpticalFlowOutput(ToolOutput):
     mask_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     bbox_xyxy: tuple[int, int, int, int] | None = None
     confidence: float = Field(ge=0.0, le=1.0)
-    forward_backward_error: float
+    forward_backward_error: float | None
+    review_required: Literal[True] = True
+    identity_verified: Literal[False] = False
+    exit_verified: Literal[False] = False
     abstained: bool
     reason: str
 
@@ -55,6 +60,13 @@ def register_optical_flow_tool(
             raise ToolError("pixel-flow propagation accepts adjacent frames only")
         if args.previous_frame_idx < 0 or args.current_frame_idx <= args.previous_frame_idx:
             raise ToolError("invalid adjacent frame interval")
+        hold = visibility_hold(args.previous_visibility, args.current_visibility)
+        if hold:
+            return OpticalFlowOutput(
+                task_id=context.task_id, previous_frame_idx=args.previous_frame_idx,
+                current_frame_idx=args.current_frame_idx, confidence=0.0,
+                forward_backward_error=None, abstained=True, reason=hold,
+            )
         try:
             previous = frame_loader(context.task_id, args.previous_frame_idx)
             current = frame_loader(context.task_id, args.current_frame_idx)

@@ -13,7 +13,7 @@ from PIL import Image
 from sentinel.runtime.contracts import ArtifactRef
 from sentinel.runtime.worker import StageContext, StageWorker
 from sentinel.vision.geometry_tools import convert_mask
-from sentinel.vision.optical_flow import propagate_mask
+from sentinel.vision.optical_flow import propagate_mask, visibility_hold
 from sentinel.vision.sam3_backend import Sam3Backend
 
 
@@ -105,6 +105,17 @@ def register_cpu_vision_stages(worker: StageWorker) -> list[str]:
         current_idx = int(p["current_frame_idx"])
         if current_idx != previous_idx + 1:
             raise ValueError("optical-flow stage accepts adjacent frames only")
+        output = {
+            "previous_frame_idx": previous_idx, "current_frame_idx": current_idx,
+            "review_required": True, "identity_verified": False, "exit_verified": False,
+            "bbox_xyxy": None, "mask_artifact": None,
+        }
+        hold = visibility_hold(
+            p.get("previous_visibility", "unreviewed"), p.get("current_visibility", "unreviewed")
+        )
+        if hold:
+            return {**output, "confidence": 0.0, "forward_backward_error": None,
+                    "abstained": True, "reason": hold}
         previous = _load_rgb(ctx, p["previous_frame_artifact"])
         current = _load_rgb(ctx, p["current_frame_artifact"])
         mask = _load_mask(ctx, p["mask_artifact"], previous.shape[1], previous.shape[0])
@@ -116,16 +127,13 @@ def register_cpu_vision_stages(worker: StageWorker) -> list[str]:
             max_fb_error=float(p.get("max_forward_backward_error", 2.5)),
             min_pixels=int(p.get("min_pixels", 8)),
         )
-        output = {
-            "previous_frame_idx": previous_idx,
-            "current_frame_idx": current_idx,
+        output.update({
             "confidence": result.confidence,
             "forward_backward_error": result.forward_backward_error,
             "abstained": result.abstained,
             "reason": result.reason,
             "bbox_xyxy": list(result.bbox_xyxy) if result.bbox_xyxy else None,
-            "mask_artifact": None,
-        }
+        })
         if not result.abstained:
             output["mask_artifact"] = _store_mask(ctx, result.mask)
         return output
